@@ -22,11 +22,13 @@ Install a signed release APK. Record Android version, device, APK SHA, duration,
 - [ ] Soft, normal and loud voice in one dictation (v0.3.7): all recognized; if soft speech is missed, note the peak and segment count of the diagnostic.
 - [ ] Media playing (music, YouTube, podcast): pauses on the tap, resumes after ✓ and after ✕; nothing starts when nothing was playing (v0.3.6). Note any player that ignores it.
 - [ ] Weekly statistics: a dictation increments the current week; its duration matches « Durée capturée » (v0.2.3).
-- [ ] « Mes mots » (v0.3.9): dictate a sentence with a word it usually gets wrong, note the result; add the word on its own line, « Enregistrer les mots », dictate again. Then a `entendu => voulu` line for an error that comes back the same way. Note whether the diagnostic's decode time grew noticeably compared with v0.3.8, and any word that appears where it was not said.
+- [ ] « Mes mots »: a `entendu => voulu` line for an error that comes back the same way, « Enregistrer les mots », dictate again; the wanted spelling must appear. (Plain word lines have no effect since greedy search is back.)
+- [ ] Long dictation: 2 minutes of continuous speech in Keep ending with a distinctive sentence, ✓; the last sentence must be in the inserted text and in the history. Twice.
 - [ ] « Préparer » on a phone or profile without the model (v0.3.9): about 670 MB in five files, ends « Modèles prêts »; after the update, a phone that already had the model shows « Modèles prêts » with no download.
 - [ ] Stop delay (v0.3.10): say a sentence and tap ✓ right after the last word, three times; the last word is in the text each time. « Réglages » shows 0,5 s by default; if words are still cut, try 1 s and note which value works.
 - [ ] 15-minute limit (v0.3.13): one dictation past 15 minutes in Keep: red pill and « Arrêt automatique dans … » from 14:00, microphone stopped by itself at 15:00, text inserted (or copied, « Non inséré • texte copié ») and present in the last dictated texts.
 - [ ] New bubble (v0.2.0): drag onto ✕ hides it (broken until v0.3.11 on the Pixel: the drop was missed; fixed in v0.3.12), waking/unlocking shows it again, « Afficher la bulle » from the notification; ✕ during dictation inserts nothing and keeps the text in history.
+- [ ] Centered active bubble and live subtitles (3 December 2026): tapping the edge bubble moves the ✕ | waveform | ✓ pill to the bottom center above Gboard without stealing focus, progressive subtitles appear above the pill while speaking, and tapping ✓ inserts the complete text once and returns the square bubble to its resting screen edge. Turning off « Sous-titres au-dessus de la bulle » in « Réglages » hides the subtitle card.
 
 ## Meeting ([meeting.md](meeting.md))
 

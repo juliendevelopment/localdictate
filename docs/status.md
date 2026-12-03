@@ -18,6 +18,10 @@ The **meeting** mode (sequential 2-hour recording, then local transcript to copy
 
 **v0.3.13** is released (21 November 2026, [release notes](releases/v0.3.13.md)), maintainer request: during the last minute of a dictation (from 14:00 of captured audio) the bubble's pill turns red and shows « Arrêt automatique dans m:ss • texte conservé »; at 15:00 the microphone stops by itself and the text follows exactly the ✓ path (history first, then insertion at the cursor, otherwise automatic copy to the clipboard), with « Limite de 15 minutes atteinte. » in front of the outcome message. Host-tested only (Robolectric bubble render, limit boundaries, existing pipeline test that the budget stop raises no error). Precise next action: on the phone, one dictation past 15 minutes in Keep: red pill and countdown from 14:00, automatic stop at 15:00, text inserted (or copied) and in the history.
 
+**v0.3.14** is released (3 December 2026, [release notes](releases/v0.3.14.md)):
+- **Greedy search restored** (maintainer report, 21 November 2026: on 1–2 minute dictations the last sentence of about 3 s was missing despite the stop delay): modified beam search used since v0.3.9 dropped whole sentences at the end of long segments (2 of 29 segments of about 17 s lost their last sentence of 14 words; greedy search kept it; details in [architecture.md](architecture.md#users-words-v039)). `entendu => voulu` replacements still apply; plain word lines are kept as typed without biasing decoding.
+- **Centered active bubble and live progressive subtitles** (maintainer request, 3 December 2026, matching Linux `aba83a4`): while dictating or processing, `FloatingControl` centers horizontally at the bottom above any visible IME / navigation bar and displays progressive subtitles above the pill (confirmed segments in white, unsegmented in-progress utterance from `SileroSegmenter.preview()` / `SegmentPadder.peek()` in grey, decoded only when no finalized VAD segment is waiting; nothing is pasted until stop, and the bubble returns to its docked screen edge at rest; toggle « Sous-titres au-dessus de la bulle » in « Réglages »). Host-tested only (JVM/Robolectric tests, lint, debug and release APKs). Precise next action: steps 8 and 9 of the phone session.
+
 Verified on the phone:
 
 - installation (after pausing Play Protect scanning) and in-place updates with the same key;
@@ -38,7 +42,7 @@ A Linux desktop port of the dictation lives in `linux/` (Python, GTK 4/libadwait
 
 ## Next phone session
 
-**Precise next action.** One sitting of about 30 minutes on the Pixel, with the v0.3.13 APK from the GitHub release. Steps and boxes: [acceptation-pixel.md](acceptation-pixel.md). For each step, if something fails, report the « Diagnostic : … » line and the message under « Durée capturée » (dictation), or the state and message in the « Réunion » tab (meeting).
+**Precise next action.** One sitting of about 30 minutes on the Pixel, with the v0.3.14 APK from the GitHub release. Steps and boxes: [acceptation-pixel.md](acceptation-pixel.md). For each step, if something fails, report the « Diagnostic : … » line and the message under « Durée capturée » (dictation), or the state and message in the « Réunion » tab (meeting).
 
 0. **Model preparation** (v0.3.9): on the updated Pixel, « Modèles prêts » with no download. If a phone or work profile without the model is available, « Préparer » downloads about 670 MB and ends « Modèles prêts ».
 1. **Start of speech and soft speech** (v0.3.7, v0.3.8; items 1 and 2): a short phrase spoken right after the tap, three times; then soft, normal and loud voice in one dictation. Note the diagnostic line each time.
@@ -46,9 +50,11 @@ A Linux desktop port of the dictation lives in `linux/` (Python, GTK 4/libadwait
 3. **Media pause** (v0.3.6; item 6): music or a podcast playing pauses on the tap and resumes after ✓ and after ✕; nothing starts when nothing was playing; note any player that ignores it.
 4. **Weekly statistics** (v0.2.3; item 7): one dictation increments the current week; the duration matches « Durée capturée ».
 5. **Meeting** (v0.3.3, v0.3.4, v0.3.8; item 5): « Retranscrire » on the 3784 s recording and read the final state and cause; then one recording of 1 h 30 to 2 h with the screen off, then « Retranscrire » on it; it must end « terminé ».
-6. **Mes mots** (v0.3.9; item 9): dictate a sentence with a usually missed word, add it in « Mes mots », dictate again; then an `entendu => voulu` line. Report the decode time of the diagnostic line compared with before, and any listed word that appears where it was not said (if so, the score 1.5 is too strong for this list).
+6. **Mes mots** (item 9): an `entendu => voulu` line for an error that comes back the same way; dictate it again, the wanted spelling must appear. (Plain word lines no longer have an effect since greedy search is back.)
 
 7. **Stop delay** (v0.3.10): say a sentence and tap ✓ immediately after the last word, three times; the last word must be in the text. If words are still cut at 0.5 s, try 1 s in « Réglages » and report which value works.
+8. **Long dictation, nothing missing** (greedy search again): speak continuously for 2 minutes in Keep, end with a distinctive sentence, tap ✓; the whole text, including the last sentence, must be inserted and in the history. Twice. If a sentence is still missing, say whether it is at the end or in the middle, and report the diagnostic line.
+9. **Centered active bubble and live subtitles**: in Keep with Gboard open, tap the edge bubble: the pill centers above Gboard without closing it or stealing the cursor, words appear progressively above the pill as you speak, and ✓ inserts the final text once and returns the square bubble to the screen edge.
 
 ## Known issues
 
@@ -67,7 +73,7 @@ A Linux desktop port of the dictation lives in `linux/` (Python, GTK 4/libadwait
 6. **Media pause during dictation** (v0.3.6, audio focus): next, step 3 of the phone session.
 7. **Weekly statistics** (words, dictated time, dictations per week, app-private, shown under the history; v0.2.3): next, step 4 of the phone session.
 8. Then: 10–15 minute dictation endurance (memory, heat), other apps (web fields), English.
-9. **Mes mots** (v0.3.9): hotwords through modified beam search (score 1.5, per stream) and replacements of the decoded text; design and host measurements in [architecture.md](architecture.md#users-words-v039). Not measured yet on the maintainer's real words. If hotwords do not help enough, raise the score carefully (4 already forces a word over unrelated speech) or rely on replacements; if decoding gets too slow on the Pixel, fall back to greedy search when the list has no hotwords.
+9. **Mes mots**: hotwords through modified beam search (v0.3.9) are withdrawn because beam search dropped whole sentences on long segments; only replacements of the decoded text remain ([architecture.md](architecture.md#users-words-v039)). Bringing hotwords back needs a decoding method that loses nothing on long segments, measured on long FR samples first (for example a newer sherpa-onnx, or much shorter segments measured the same way).
 
 ## Releases
 
@@ -105,6 +111,7 @@ Procedure: [ci.md](ci.md#releases). Never move a tag whose release exists. Versi
 | 0.3.11 | Meeting: stop no longer starts the transcription (explicit « Transcrire »), automatic gain at transcription (none/+6/+12/+18 dB, recording kept raw), live level bars while recording. Host-tested only |
 | 0.3.12 | Meeting: optional chaining at the 2-hour limit (off by default), visible notification with status-bar icon and chronometer opening « Réunion »; bubble drop-on-✕ fixed. Host-tested only |
 | 0.3.13 | Dictation: red pill and countdown during the last minute; automatic stop at 15:00 announced, text inserted or copied as with ✓. Host-tested only |
+| 0.3.14 | Dictation: active pill centered at the bottom above the keyboard with live progressive subtitles above it; greedy search restored so long segments keep their final sentence (`entendu => voulu` replacements kept). Host-tested only |
 
 ## Agreed scope
 
