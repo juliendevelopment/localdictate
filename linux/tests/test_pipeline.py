@@ -121,6 +121,31 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue(pipeline.wait(5))
         self.assertEqual(len(texts), pipeline.captured // 160)
 
+    def test_partial_previews_stream_mid_utterance_without_affecting_segments_or_diagnostic(self):
+        partials = []
+        ready = threading.Event()
+
+        def on_partial(text):
+            partials.append(text)
+            ready.set()
+
+        pipeline, _stopped, texts, errors = make(
+            segmenter=lambda: ChunkSegmenter(3200),
+            on_partial=on_partial,
+            preview_interval=0.01,
+            diagnostic=Diagnostic(time.monotonic()),
+        )
+        pipeline.feed(np.full(800, 0.1, dtype=np.float32))
+        self.assertTrue(ready.wait(2))
+        self.assertEqual(texts, [])  # Still mid-utterance (< 3200 samples).
+        self.assertEqual(partials, ["mot1"])
+        pipeline.feed(np.full(2400, 0.1, dtype=np.float32))  # Completes the 3200-sample segment.
+        pipeline.stop_capture()
+        self.assertTrue(pipeline.wait(5))
+        self.assertEqual(errors, [])
+        self.assertEqual(texts, ["mot2"])
+        self.assertIn("1 segment,", pipeline.diagnostic.line())
+
 
 if __name__ == "__main__":
     unittest.main()

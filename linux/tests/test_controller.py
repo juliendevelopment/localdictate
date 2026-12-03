@@ -206,6 +206,21 @@ class ControllerTest(unittest.TestCase):
             self.assertTrue(self.loop.pump(lambda: controller.snapshot.state == State.READY))
         self.assertEqual(len(self.history.entries()), 2)
 
+    def test_live_subtitle_snapshots_update_during_recording_and_clear_when_done(self):
+        seen_texts = []
+        controller = self.controller(settings=Settings(stop_delay_ms=0, show_subtitles=True))
+        controller.listeners.append(lambda snap: seen_texts.append((snap.state, snap.text, snap.partial)))
+        self.loop.pump(lambda: controller.snapshot.state == State.READY)
+        controller.toggle()
+        controller._session["capture"].thread.join(5)
+        self.assertTrue(self.loop.pump(lambda: "mot10" in controller.snapshot.text))
+        self.assertGreater(controller.live_level, 0.0)
+        controller.toggle()
+        self.assertTrue(self.loop.pump(lambda: controller.snapshot.state == State.READY))
+        self.assertEqual((controller.snapshot.text, controller.snapshot.partial), ("", ""))
+        self.assertEqual(controller.live_level, 0.0)
+        self.assertTrue(any(state == State.RECORDING and "mot1" in text for state, text, _ in seen_texts))
+
 
 if __name__ == "__main__":
     unittest.main()

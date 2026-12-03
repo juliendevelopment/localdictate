@@ -35,6 +35,8 @@ class Settings:
     pause_media: bool = True
     # Microphone kept open this long after the stop press so the last words are not cut (cancel stops at once).
     stop_delay_ms: int = 500
+    show_bubble: bool = True
+    show_subtitles: bool = True
     show_tray: bool = True
     start_in_background: bool = False
 

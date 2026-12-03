@@ -79,6 +79,17 @@ class SileroSegmenter:
         self._drain(result)
         return result
 
+    def preview(self, min_samples: int = RATE // 3, max_samples: int = 15 * RATE) -> np.ndarray | None:
+        """Returns the current unsegmented speech from the VAD, or None during silence."""
+        if not self._vad.is_speech_detected():
+            return None
+        speech = self._vad.current_segment
+        start = int(speech.start)
+        count = max(0, min(start + len(speech.samples), self._framer.sample_count) - start)
+        if count < min_samples:
+            return None
+        return self._padder.peek(start, count, max_samples)
+
     def _feed(self, frame: np.ndarray, result: list[np.ndarray]) -> None:
         self._vad.accept_waveform(frame)
         self._drain(result)

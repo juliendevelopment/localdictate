@@ -62,6 +62,8 @@ class MainWindow(Adw.ApplicationWindow):
 
         app.tray_listeners.append(self._on_tray_availability)
         self._on_tray_availability(bool(app.tray and app.tray.available))
+        app.bubble_listeners.append(self._on_bubble_availability)
+        self._on_bubble_availability(bool(app.bubble and app.bubble.available))
         self.controller.listeners.append(self._on_snapshot)
         self.controller.history_listeners.append(self._refresh_history)
         app.shortcut_listeners.append(self._on_shortcut_status)
@@ -307,6 +309,18 @@ class MainWindow(Adw.ApplicationWindow):
         page.add(storage)
 
         during = Adw.PreferencesGroup(title="Pendant la dictée")
+        self.bubble_row = Adw.SwitchRow(title="Bulle animée en bas de l’écran", subtitle="")
+        self.bubble_row.set_use_markup(False)
+        self.bubble_row.set_active(settings.show_bubble)
+        self.bubble_row.connect("notify::active", self._bubble_toggled)
+        during.add(self.bubble_row)
+        self.subtitles_row = Adw.SwitchRow(
+            title="Sous-titres en direct au-dessus de la bulle",
+            subtitle="Affiche les mots reconnus au fur et à mesure pendant que vous parlez.")
+        self.subtitles_row.set_active(settings.show_subtitles)
+        self.subtitles_row.set_sensitive(settings.show_bubble)
+        self.subtitles_row.connect("notify::active", self._subtitles_toggled)
+        during.add(self.subtitles_row)
         self.media_row = Adw.SwitchRow(
             title="Mettre la musique en pause",
             subtitle="Lecteurs compatibles MPRIS (Spotify, Rhythmbox, VLC, navigateurs…) ; reprise à l’arrêt du micro.")
@@ -342,6 +356,29 @@ class MainWindow(Adw.ApplicationWindow):
         self.controller.update_settings(show_tray=row.get_active())
         self.app.set_tray(row.get_active())
         self._on_tray_availability(bool(self.app.tray and self.app.tray.available))
+
+    def _bubble_toggled(self, row, _param) -> None:
+        active = row.get_active()
+        self.controller.update_settings(show_bubble=active)
+        self.subtitles_row.set_sensitive(active)
+        self.app.set_bubble(active)
+        self._on_bubble_availability(bool(self.app.bubble and self.app.bubble.available))
+
+    def _subtitles_toggled(self, row, _param) -> None:
+        self.controller.update_settings(show_subtitles=row.get_active())
+        if self.app.bubble is not None:
+            self.app.bubble.update(self.controller.snapshot)
+
+    def _on_bubble_availability(self, available: bool) -> None:
+        if not hasattr(self, "bubble_row"):
+            return
+        if not self.bubble_row.get_active():
+            text = "Masquée."
+        elif available:
+            text = "Affichée en bas au centre pendant l’écoute et la transcription, sans prendre le focus."
+        else:
+            text = "Indisponible sur cette session graphique (ni Wayland layer-shell ni Xwayland/X11 détecté)."
+        self.bubble_row.set_subtitle(text)
 
     def _on_tray_availability(self, available: bool) -> None:
         if not hasattr(self, "tray_row"):

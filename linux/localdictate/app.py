@@ -1,9 +1,16 @@
 """GTK application: single instance, runs in the background, controlled by a global shortcut or the CLI."""
 from __future__ import annotations
 
+import ctypes
 import os
 import sys
 from pathlib import Path
+
+if os.environ.get("WAYLAND_DISPLAY"):
+    try:
+        ctypes.CDLL("libgtk4-layer-shell.so.0", ctypes.RTLD_GLOBAL)
+    except OSError:
+        pass
 
 import gi
 
@@ -57,6 +64,8 @@ class Application(Adw.Application):
         self.shortcut_listeners = []
         self.tray = None
         self.tray_listeners = []
+        self.bubble = None
+        self.bubble_listeners = []
         self._first = True
 
     # Lifecycle -------------------------------------------------------------------------------------------------
@@ -101,8 +110,11 @@ class Application(Adw.Application):
             action.connect("activate", callback)
             self.add_action(action)
         self.controller.listeners.append(self._update_tray)
+        self.controller.listeners.append(self._update_bubble)
         if connection is not None and self.settings.show_tray:
             self.set_tray(True)
+        if self.settings.show_bubble:
+            self.set_bubble(True)
         self.controller.startup()
         if self.portal is not None:
             self.shortcuts = GlobalShortcuts(self.portal, self._shortcut_activated, self._shortcut_status)
@@ -151,6 +163,29 @@ class Application(Adw.Application):
         if (kind, detail) != getattr(self, "_tray_shown", None):
             self._tray_shown = (kind, detail)
             self.tray.update(kind, detail, state in (State.READY, State.LOADING, State.RECORDING))
+
+    # On-screen dictation bubble --------------------------------------------------------------------------------
+    def set_bubble(self, enabled: bool) -> None:
+        if enabled and self.bubble is None:
+            from .bubble import DictationBubble
+
+            self.bubble = DictationBubble(
+                level_source=lambda: self.controller.live_level,
+                show_subtitles=lambda: self.controller.settings.show_subtitles)
+            self._bubble_availability(self.bubble.available)
+            self._update_bubble(self.controller.snapshot)
+        elif not enabled and self.bubble is not None:
+            self.bubble.close()
+            self.bubble = None
+            self._bubble_availability(False)
+
+    def _bubble_availability(self, available: bool) -> None:
+        for listener in list(self.bubble_listeners):
+            listener(available)
+
+    def _update_bubble(self, snapshot) -> None:
+        if self.bubble is not None:
+            self.bubble.update(snapshot)
 
     def open_folder(self) -> None:
         """Opens the private folder holding one subfolder per dictation (audio.wav, transcript.txt)."""
@@ -213,6 +248,9 @@ class Application(Adw.Application):
             self.paste_session.close()
         if self.tray is not None:
             self.tray.stop()
+        if self.bubble is not None:
+            self.bubble.close()
+            self.bubble = None
         self.release()
         self.quit()
 

@@ -38,6 +38,8 @@ class Snapshot:
     state: State
     seconds: int = 0
     level: float = 0.0
+    text: str = ""
+    partial: str = ""
     message: str | None = None
     diagnostic: str | None = None
     progress: Progress | None = None
@@ -69,6 +71,7 @@ class Controller:
         self.listeners: list[Callable[[Snapshot], None]] = []
         self.history_listeners: list[Callable[[], None]] = []
         self.snapshot = Snapshot(State.NO_MODEL)
+        self.live_level = 0.0
         self.engine = None
         self.engine_ready = threading.Event()
         self.engine_lock = threading.Lock()  # Serializes native decoding (dictation vs re-transcription).
@@ -161,14 +164,22 @@ class Controller:
             self._publish(message=f"Dictée impossible : historique inaccessible ({error.strerror or error}).")
             self.notify("Dictée impossible", "Historique inaccessible (disque plein ?).")
             return
-        session: dict = {"entry": entry, "press": press, "paste": True, "stopping": False, "limit": False}
+        session: dict = {"entry": entry, "press": press, "paste": True, "stopping": False, "limit": False,
+                         "segments": 0}
         diagnostic = Diagnostic(press)
+        self.live_level = 0.0
 
         def on_level(level: float) -> None:
             session["level"] = level
+            self.live_level = level
 
         def on_text(_text: str) -> None:
-            entry.set_text(join_texts(pipeline.texts))
+            confirmed = join_texts(pipeline.texts)
+            entry.set_text(confirmed)
+            self.dispatch(self._on_transcript, session, len(pipeline.texts), confirmed)
+
+        def on_partial(partial: str) -> None:
+            self.dispatch(self._on_partial, session, len(pipeline.texts), partial)
 
         def on_error(message: str) -> None:
             self.dispatch(self._pipeline_error, session, message)
@@ -180,7 +191,9 @@ class Controller:
         pipeline = DictationPipeline(
             self._segmenter, self._recognize,
             chain=InputChain(settings.gain_db, settings.auto_gain, settings.max_auto_gain_db),
-            stop_capture=capture.stop, on_text=on_text, on_error=on_error, on_level=on_level,
+            stop_capture=capture.stop, on_text=on_text,
+            on_partial=on_partial if settings.show_subtitles else None,
+            on_error=on_error, on_level=on_level,
             recorder=recorder, diagnostic=diagnostic)
         session.update(capture=capture, pipeline=pipeline, diagnostic=diagnostic)
         self._session = session
@@ -197,9 +210,19 @@ class Controller:
         warning = None
         if settings.input_device and not getattr(capture, "device_found", True):
             warning = f"Micro « {settings.input_device_label} » introuvable : micro par défaut utilisé."
-        self._publish(state=State.RECORDING, seconds=0, level=0.0, message=warning, diagnostic=None)
+        self._publish(state=State.RECORDING, seconds=0, level=0.0, text="", partial="",
+                      message=warning, diagnostic=None)
         self.notify("Dictée en cours", "Appuyez de nouveau sur le raccourci pour arrêter et coller.")
         self.timer(0.2, lambda: self._tick(session))
+
+    def _on_transcript(self, session: dict, count: int, confirmed: str) -> None:
+        if self._session is session:
+            session["segments"] = count
+            self._publish(text=confirmed, partial="")
+
+    def _on_partial(self, session: dict, count: int, partial: str) -> None:
+        if self._session is session and not session["stopping"] and count == session["segments"]:
+            self._publish(partial=partial)
 
     def _tick(self, session: dict) -> bool:
         if self._session is not session or session["stopping"]:
@@ -249,6 +272,7 @@ class Controller:
         if session["stopping"]:
             return
         session["stopping"] = True
+        self.live_level = 0.0
         session["capture"].stop()
         if self.media is not None:
             self.media.resume()  # Microphone closed: only players paused by us, and still paused, restart.
@@ -292,7 +316,8 @@ class Controller:
         self.history.prune(self.settings.history_limit, keep={entry.id})
         self._history_changed()
         if not text:
-            self._publish(state=ready_state, message=message or "Aucune parole reconnue.", diagnostic=diagnostic)
+            self._publish(state=ready_state, text="", partial="",
+                          message=message or "Aucune parole reconnue.", diagnostic=diagnostic)
             self.notify("Aucun texte reconnu", message or "Parlez plus près du micro ou augmentez la sensibilité.")
             return
         # Never paste automatically a text that may be incomplete or that the user cancelled.
@@ -303,7 +328,7 @@ class Controller:
             final = delivery_message if not message else f"{message} {delivery_message}"
             if not session["paste"]:
                 final = "Dictée annulée : texte gardé dans l’historique" + (" et copié." if insertion == "copied" else ".")
-            self._publish(state=ready_state, message=final, diagnostic=diagnostic)
+            self._publish(state=ready_state, text="", partial="", message=final, diagnostic=diagnostic)
             self.notify("Dictée terminée" if insertion == "pasted" else "Texte prêt", final)
             self._history_changed()
 

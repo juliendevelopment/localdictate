@@ -71,6 +71,18 @@ class SegmentPadderTest(unittest.TestCase):
         padder.write(np.arange(13, dtype=np.float32))
         self.assertEqual(padder.widen(9, 4).samples.tolist(), [9, 10, 11, 12])
 
+    def test_peek_includes_pre_margin_without_advancing_emitted_end(self):
+        padder = SegmentPadder(rate=10, before=3, after=3, capacity=20)
+        padder.write(np.arange(25, dtype=np.float32))
+        first = padder.widen(6, 4)
+        self.assertEqual(padder.emitted_end, 13)
+        self.assertIsNotNone(first)
+        preview = padder.peek(15, 6, max_length=10)
+        self.assertEqual(preview.tolist(), [13, 14, 15, 16, 17, 18, 19, 20])
+        self.assertEqual(padder.emitted_end, 13)  # Untouched: final segment still gets the full audio.
+        capped = padder.peek(15, 8, max_length=4)
+        self.assertEqual(capped.tolist(), [19, 20, 21, 22])
+
 
 class SplitTest(unittest.TestCase):
     def test_short_segment_unchanged(self):

@@ -170,6 +170,19 @@ class SegmentPadder:
         if end <= begin:
             return None
         self.emitted_end = end
+        return TimedSpeech(begin, self._slice(begin, end))
+
+    def peek(self, start: int, length: int, max_length: int = 15 * RATE) -> np.ndarray | None:
+        """Reads an in-progress utterance with its pre-roll margin without advancing ``emitted_end``."""
+        size = self.ring.size
+        end = min(start + length, self.written)
+        begin = max(start - self.before, self.emitted_end, self.written - size, end - max_length, 0)
+        if end <= begin:
+            return None
+        return self._slice(begin, end)
+
+    def _slice(self, begin: int, end: int) -> np.ndarray:
+        size = self.ring.size
         result = np.empty(end - begin, dtype=np.float32)
         index, offset = begin, 0
         while index < end:
@@ -178,7 +191,7 @@ class SegmentPadder:
             result[offset:offset + count] = self.ring[position:position + count]
             offset += count
             index += count
-        return TimedSpeech(begin, result)
+        return result
 
 
 def split_lengths(samples: np.ndarray, count: int | None = None, max_length: int = 20 * RATE,

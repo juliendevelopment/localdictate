@@ -25,6 +25,9 @@ class ChunkSegmenter:
         out, self.buffer = ([self.buffer] if self.buffer.size else []), np.zeros(0, dtype=np.float32)
         return out
 
+    def preview(self):
+        return self.buffer.copy() if self.buffer.size else None
+
 
 class CountingEngine:
     def __init__(self, delay=0.0, fail_at=None):

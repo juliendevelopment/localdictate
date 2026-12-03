@@ -98,7 +98,8 @@ class SettingsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "settings.json"
             path.write_text(json.dumps({"gain_db": 99, "auto_gain": "yes", "paste_keys": "rm -rf",
-                                        "history_limit": True, "input_device": 3, "vad_threshold": 0.3}))
+                                        "history_limit": True, "input_device": 3, "vad_threshold": 0.3,
+                                        "show_bubble": "no", "show_subtitles": False}))
             settings = load_settings(path)
             self.assertEqual(settings.gain_db, 30.0)
             self.assertTrue(settings.auto_gain)
@@ -106,6 +107,8 @@ class SettingsTest(unittest.TestCase):
             self.assertEqual(settings.history_limit, 50)
             self.assertIsNone(settings.input_device)
             self.assertEqual(settings.vad_threshold, 0.3)
+            self.assertTrue(settings.show_bubble)
+            self.assertFalse(settings.show_subtitles)
 
     def test_round_trip(self):
         with tempfile.TemporaryDirectory() as directory:

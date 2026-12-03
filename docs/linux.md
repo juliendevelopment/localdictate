@@ -26,6 +26,10 @@ desktop with a microphone yet.
 - **Status icon** (added the same day): in the KDE system tray and the GNOME top bar, showing *au repos*,
   *écoute* or *transcription*, with a menu to the window, the settings and the folder holding the recordings
   and texts.
+- **Bottom-center dictation bubble and live subtitles** (3 December 2026): while speaking or finishing the
+  transcription, a non-focusable click-through pill with an animated voice waveform appears at the bottom
+  center of the active screen, with progressive live subtitles above it (both switches in Réglages › Pendant
+  la dictée). The global shortcut remains the way to start and stop.
 
 ## Using it
 
@@ -79,6 +83,7 @@ GlobalShortcuts portal / `localdictate --toggle`
 | `portals.py`, `paste.py` | Portal clients (Registry, GlobalShortcuts, RemoteDesktop, Clipboard) and delivery with fallbacks |
 | `media.py` | MPRIS pause/resume of other players |
 | `tray.py` | StatusNotifierItem + DBusMenu (no libappindicator), icon names plus generated pixmaps |
+| `bubble.py` | Non-focusable bottom-center dictation pill (30 fps voice waveform, last-minute countdown) and live subtitle card |
 | `controller.py` | States, press/press logic, 5 s no-audio watchdog, finalisation, re-transcription, preparation, level test |
 | `app.py`, `window.py` | Single-instance `Adw.Application`, notifications, French window (Dictée, Historique, Réglages) |
 
@@ -109,6 +114,27 @@ After the stop press the microphone stays open for `stop_delay_ms` (default 500,
 la dictée, in seconds) so the last words spoken just before the press are kept; the state stays « recording »
 with the message « Fin de la phrase… ». Cancel, the length limit and a second press during the delay stop at
 once. Media resumes only when the microphone closes. Host-tested only.
+
+### On-screen bubble and live subtitles
+
+While dictating (`RECORDING`) or finishing (`PROCESSING`), `bubble.py` shows a compact pill at the bottom
+center of the monitor containing the pointer (live 13-bar waveform, elapsed time, red countdown during the
+last minute from 14:00 to 15:00) and, above it, a subtitle card showing the trailing confirmed words in white
+plus the current unsegmented utterance in soft grey (`SileroSegmenter.preview()` on `SegmentPadder.peek()`,
+decoded opportunistically on `ld-recognizer` when no finalized VAD segment is waiting, so final segmentation
+and the diagnostic line are untouched).
+
+Focus and click-through:
+- On Wayland compositors supporting `zwlr_layer_shell_v1` (KDE Plasma, Sway, Hyprland…) when `gtk4-layer-shell`
+  is installed, uses an `OVERLAY` layer surface with `KeyboardMode.NONE` and an empty input region.
+- Otherwise (GNOME on Wayland via Xwayland, or X11), uses a 32-bit ARGB X11 `override_redirect` surface with
+  an empty input region, so keyboard focus stays in the target app and clicks pass through to bottom-of-screen
+  chat inputs.
+- Never falls back to a regular Wayland toplevel, which would steal focus and break Ctrl+V pasting.
+
+Switches: Réglages › Pendant la dictée (« Bulle animée en bas de l’écran » and « Sous-titres en direct
+au-dessus de la bulle »). Host-tested under headless Mutter (Wayland + Xwayland) and Xvfb, not yet on a real
+desktop.
 
 ### Status icon
 
@@ -167,10 +193,13 @@ remove files immediately. Recordings are not encrypted at rest beyond what the u
 
 Host evidence (VPS without a desktop, microphone or speakers), 12 November 2026:
 
-- 52 unit tests (`python -m unittest discover -s tests -t .` from `linux/`): DSP ports, WAV and crash repair,
-  history, settings, model download and installation (resume, bad responses, changed upstream file), pipeline (order, limit, burst back-pressure,
-  overload, failures, concurrent stop), controller (press/press, cancel, model loading, microphone failure,
-  recognition failure, watchdog, re-transcription, pruning) with test doubles.
+- 62 unit tests (`python -m unittest discover -s tests -t .` from `linux/`): DSP ports (including pre-roll
+  preview peek), WAV and crash repair, history, settings, model download and installation (resume, bad
+  responses, changed upstream file), pipeline (order, limit, burst back-pressure, live partial previews,
+  overload, failures, concurrent stop), bubble (subtitle word-boundary truncation, waveform animator, X11
+  `override_redirect` geometry and state transitions under Xvfb), controller (press/press, live subtitle
+  snapshots, cancel, model loading, microphone failure, recognition failure, watchdog, re-transcription,
+  pruning) with test doubles.
 - Real engine (`LOCALDICTATE_TEST_MODELS=…`, the pinned files): French, 1 s pause, English through the real
   pipeline in 0.1 s blocks, both sentences recognized in two segments; soft speech (−26 dB) recognized with
   the automatic gain.
@@ -199,8 +228,10 @@ On the maintainer's Linux desktop, from a clone of `main`:
 2. Réglages › Microphone: pick the microphone, « Tester », set the gain so speech moves the bar clearly.
 3. Accept the shortcut dialog; note the shortcut shown in the window. If no dialog appears, note the
    message under « Démarrer / arrêter ».
-4. In a text editor: shortcut, a French sentence, shortcut. Expected: the consent dialog once, then the
-   text pasted. Report the « Dernière dictée » diagnostic and the message under the state.
+4. In a text editor: shortcut, a French sentence, shortcut. Expected: the animated pill appears at the bottom
+   center without stealing focus, words appear progressively above it as subtitles, then the consent dialog
+   once, then the text pasted and the pill hidden. Report the « Dernière dictée » diagnostic and the message
+   under the state.
 5. Repeat in Firefox, a chat app, a terminal (with Ctrl+Maj+V selected), and with text already selected.
 6. Check the top bar: is a sharing/remote-control indicator shown permanently after the first paste?
 7. Historique: play a recording, « Retranscrire », delete one entry. Tray menu › « Dossier des dictées »:
