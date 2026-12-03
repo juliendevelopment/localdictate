@@ -84,6 +84,7 @@ class MainActivity : ComponentActivity() {
                     clearStats = model.controller::clearStats,
                     saveVocabulary = model.controller::saveVocabulary,
                     saveStopDelay = model.controller::saveStopDelay,
+                    saveShowSubtitles = model.controller::saveShowSubtitles,
                     showBubble = { controller.service?.showBubble() },
                     startMeeting = ::startMeeting,
                     stopMeeting = ::stopMeeting,
@@ -172,6 +173,7 @@ private fun HomeScreen(
     arm: () -> Unit, stop: () -> Unit, disarm: () -> Unit, copy: () -> Unit, clear: () -> Unit,
     copyText: (String) -> Unit, clearHistory: () -> Unit, clearStats: () -> Unit = {}, showBubble: () -> Unit = {},
     saveVocabulary: (String) -> Unit = {}, saveStopDelay: (Long) -> Unit = {},
+    saveShowSubtitles: (Boolean) -> Unit = {},
     startMeeting: () -> Unit, stopMeeting: () -> Unit,
     processMeeting: (String) -> Unit, selectMeeting: (String) -> Unit,
     unselectMeeting: () -> Unit, deleteMeeting: (String) -> Unit, copyMeeting: (String) -> Unit,
@@ -371,7 +373,7 @@ private fun HomeScreen(
                 HorizontalDivider()
                 VocabularySection(state.vocabulary, saveVocabulary)
                 HorizontalDivider()
-                StopDelaySection(state.stopDelayMs, saveStopDelay)
+                StopDelaySection(state.stopDelayMs, saveStopDelay, state.showSubtitles, saveShowSubtitles)
             }
             Text("Pas de cloud, pas d’analytics. Aucun enregistrement automatique. Le texte reconnu reste ici jusqu’à Effacer ; le son n’est pas sauvegardé.")
             TextButton(onClick = { licenses = true }, modifier = Modifier.testTag("licenses")) { Text("Modèles, licences et limites") }
@@ -418,15 +420,15 @@ internal fun weekLine(week: WeekStats): String {
         "${week.dictations} dictée${if (week.dictations > 1) "s" else ""}"
 }
 
-/** The user's words: hotwords for the recognizer and replacements of the recognized text (see Vocabulary). */
+/** The user's words: replacements of the recognized text (see Vocabulary; hotwords are no longer used). */
 @Composable
 private fun VocabularySection(saved: String, save: (String) -> Unit) {
     var text by rememberSaveable(saved) { mutableStateOf(saved) }
     Text("Mes mots", style = MaterialTheme.typography.titleMedium)
-    Text("Un mot ou un nom par ligne pour aider la reconnaissance (exemple : Parakeet). Pour corriger une erreur qui revient toujours : « entendu => voulu » (exemple : para kit => Parakeet). S’applique à la dictée et aux transcriptions de réunion. Reste sur ce téléphone.")
+    Text("Pour corriger une erreur qui revient toujours, une ligne « entendu => voulu » (exemple : para kit => Parakeet). S’applique à la dictée et aux transcriptions de réunion. Une ligne avec un mot seul n’a plus d’effet : favoriser des mots faisait perdre des phrases dans les longues dictées. Reste sur ce téléphone.")
     OutlinedTextField(value = text, onValueChange = { text = it.take(be.arte.localdictate.asr.Vocabulary.MAX_TEXT_CHARS) },
         modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).testTag("vocabulary"),
-        placeholder = { Text("Parakeet\npara kit => Parakeet") })
+        placeholder = { Text("para kit => Parakeet") })
     Button(onClick = { save(text) }, enabled = text != saved, modifier = Modifier.testTag("vocabulary-save")) {
         Text("Enregistrer les mots")
     }
@@ -480,11 +482,20 @@ private fun MeetingChainSection(enabled: Boolean, save: (Boolean) -> Unit) {
     Text("À la limite de 2 heures, l’enregistrement est clôturé et un nouveau démarre aussitôt (une fraction de seconde peut manquer entre les deux). Chaque partie se transcrit à part. S’arrête si l’espace ou le nombre de réunions (20) est atteint. Désactivé par défaut.")
 }
 
-/** Microphone kept open after ✓ so the last words are not cut (see StopDelay). */
+/** Dictation settings: live subtitles above the centered active pill and stop delay after ✓ (see StopDelay). */
 @Composable
-private fun StopDelaySection(saved: Long, save: (Long) -> Unit) {
+private fun StopDelaySection(
+    saved: Long, save: (Long) -> Unit,
+    showSubtitles: Boolean = true, saveShowSubtitles: (Boolean) -> Unit = {},
+) {
     var value by remember(saved) { mutableFloatStateOf(saved.toFloat()) }
     Text("Réglages", style = MaterialTheme.typography.titleMedium)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Sous-titres au-dessus de la bulle", Modifier.weight(1f))
+        Switch(checked = showSubtitles, onCheckedChange = saveShowSubtitles,
+            modifier = Modifier.testTag("show-subtitles"))
+    }
+    Text("Pendant la dictée, la bulle se centre en bas de l’écran et affiche les mots reconnus au fur et à mesure au-dessus d’elle.")
     Text("Délai avant l’arrêt du micro : ${StopDelay.label(StopDelay.clamp(value.toLong()))}",
         modifier = Modifier.testTag("stop-delay-label"))
     Slider(value = value, onValueChange = { value = it },

@@ -205,4 +205,48 @@ class DictationPipelineTest {
         entered.await(); job.cancelAndJoin()
         assertTrue(stopped.get())
     }
+    @Test fun partialPreviewsStreamMidUtteranceWhileFinalSegmentsRemainAuthoritative() = runBlocking {
+        withTimeout(5_000) {
+            val partials = mutableListOf<String>()
+            val texts = mutableListOf<String>()
+            val sawPartial = CompletableDeferred<Unit>()
+            val segmenter = object : SpeechSegmenter {
+                private val buffer = mutableListOf<Float>()
+                override fun accept(samples: FloatArray): List<FloatArray> {
+                    samples.forEach { buffer += it }
+                    return if (buffer.size >= 4) {
+                        val out = buffer.toFloatArray()
+                        buffer.clear()
+                        listOf(out)
+                    } else emptyList()
+                }
+                override fun finish(): List<FloatArray> =
+                    if (buffer.isEmpty()) emptyList() else listOf(buffer.toFloatArray()).also { buffer.clear() }
+                override fun preview(minSamples: Int, maxSamples: Int): FloatArray? =
+                    if (buffer.isEmpty()) null else buffer.toFloatArray()
+            }
+            val failure = DictationPipeline(
+                segmenter,
+                capture = { emit ->
+                    emit(floatArrayOf(1f, 2f))
+                    sawPartial.await()
+                    emit(floatArrayOf(3f, 4f))
+                },
+                stopCapture = {},
+                recognize = { "final:${it.size}" },
+                onText = { synchronized(texts) { texts += it } },
+                onDraining = {},
+                onError = { fail(it) },
+                recognizePreview = { "part:${it.size}" },
+                onPartial = {
+                    synchronized(partials) { partials += it }
+                    sawPartial.complete(Unit)
+                },
+                previewIntervalMs = 1L,
+            ).run()
+            assertNull(failure)
+            assertEquals(listOf("part:2"), partials)
+            assertEquals(listOf("final:4"), texts)
+        }
+    }
 }

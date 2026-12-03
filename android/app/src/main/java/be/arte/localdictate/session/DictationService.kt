@@ -88,7 +88,7 @@ class DictationService : Service() {
                 try {
                     withContext(Dispatchers.Default) {
                         // Assign inside the block so cancellation cannot lose a returned native handle.
-                        engine = LocalRecognizer(controller.models.modelFiles, controller.models.bpeVocab).also { it.load() }
+                        engine = LocalRecognizer(controller.models.modelFiles).also { it.load() }
                     }
                     controller.update { it.copy(phase = Phase.ARMED, message = "Bulle prête. Touchez un champ, puis la bulle pour dicter. Micro fermé.") }
                 } catch (_: CancellationException) { /* onDestroy releases handles after load has unwound */ }
@@ -130,7 +130,7 @@ class DictationService : Service() {
         val recorder = MicrophoneCapture(applicationContext)
         microphone = recorder
         controller.update { it.copy(phase = Phase.RECORDING, micLive = false, durationMs = 0, error = null, notice = null,
-            diagnostic = null, message = "Ouverture du micro…") }
+            livePartial = "", diagnostic = null, message = "Ouverture du micro…") }
         // Undispatched: everything up to run.await() below runs now, on the main thread, in the tap's frame.
         sessionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             var id: String? = null
@@ -146,8 +146,11 @@ class DictationService : Service() {
                     private fun vad() = detector ?: decoder.segmenter().also { detector = it }
                     override fun accept(samples: FloatArray) = vad().accept(samples)
                     override fun finish() = vad().finish()
+                    override fun preview(minSamples: Int, maxSamples: Int) = vad().preview(minSamples, maxSamples)
                 }
                 var live = false
+                val subtitles = controller.state.value.showSubtitles
+                val segmentCount = java.util.concurrent.atomic.AtomicInteger(0)
                 // Soft speech close to the microphone is raised before VAD and ASR; loud speech is left unchanged.
                 val voiceGain = VoiceGain()
                 val pipeline = DictationPipeline(segmenter,
@@ -169,12 +172,20 @@ class DictationService : Service() {
                         decoder.recognize(samples, vocabulary).also { diagnostic.decoded(samples.size, SystemClock.elapsedRealtime() - begin) }
                     },
                     onText = { text ->
+                        segmentCount.incrementAndGet()
                         val record = withContext(Dispatchers.IO) { controller.journal.append(checkNotNull(id), text) }
-                        controller.update { it.copy(transcript = record.text) }
+                        controller.update { it.copy(transcript = record.text, livePartial = "") }
                     },
-                    onDraining = { controller.update { it.copy(phase = Phase.PROCESSING) } },
-                    onError = { message -> controller.update { it.copy(phase = Phase.PROCESSING, error = message) } },
+                    onDraining = { controller.update { it.copy(phase = Phase.PROCESSING, livePartial = "") } },
+                    onError = { message -> controller.update { it.copy(phase = Phase.PROCESSING, livePartial = "", error = message) } },
                     onDuration = { duration -> controller.update { it.copy(durationMs = duration) } },
+                    recognizePreview = if (subtitles) ({ samples -> decoder.recognize(samples, vocabulary) }) else null,
+                    onPartial = if (subtitles) ({ partial ->
+                        val seen = segmentCount.get()
+                        controller.update { state ->
+                            if (state.phase == Phase.RECORDING && segmentCount.get() == seen) state.copy(livePartial = partial) else state
+                        }
+                    }) else null,
                     // The journal is opened while the microphone starts; no text is appended before it exists.
                     start = { id = controller.journal.begin().id },
                 )
@@ -259,7 +270,7 @@ class DictationService : Service() {
                     runCatching { controller.journal.finish(opened, interrupted = true) }
                 }
                 if (disarming) { graceful = true; stopSelf() }
-                else if (attached) controller.update { it.copy(phase = Phase.ARMED) }
+                else if (attached) controller.update { it.copy(phase = Phase.ARMED, livePartial = "") }
             }
         }
     }

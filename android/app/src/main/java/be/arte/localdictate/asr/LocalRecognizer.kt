@@ -11,14 +11,16 @@ import java.io.File
 /**
  * Handles are owned by one service; decode is serialized by the pipeline's sole ASR consumer.
  *
- * Modified beam search (4 paths) instead of greedy search, so the user's hotwords can bias decoding per stream
- * without reloading the model. Measured on the host with this model and sherpa-onnx 2.0.1 (14 November 2026):
- * same text on the FR/EN samples without hotwords, about 15 % more decode time.
+ * Greedy search, as on Linux. v0.3.9 used modified beam search (4 paths) so the user's hotwords could bias
+ * decoding, but with this model and sherpa-onnx 2.0.1 it silently drops whole sentences at the end of long
+ * segments: replayed on the host (21 November 2026), 2 of 29 VAD segments of about 17 s lost their last sentence
+ * (14 words, about 4 s) that greedy search kept, and adding silence after the segment made other segments gain
+ * words instead. The maintainer reported a missing final sentence on 1–2 minute dictations. Losing dictated text
+ * is worse than a missed name, so hotwords are no longer used; replacements still apply to the decoded text.
  */
-class LocalRecognizer(private val files: ModelFiles, private val bpeVocab: File) : AutoCloseable {
+class LocalRecognizer(private val files: ModelFiles) : AutoCloseable {
     private var recognizer: OfflineRecognizer? = null
     fun load() {
-        writeBpeVocab(File(files.parakeetDir, "tokens.txt"), bpeVocab)
         recognizer = OfflineRecognizer(assetManager = null, config = OfflineRecognizerConfig(
             featConfig = FeatureConfig(sampleRate = 16_000, featureDim = 128),
             modelConfig = OfflineModelConfig(
@@ -26,14 +28,12 @@ class LocalRecognizer(private val files: ModelFiles, private val bpeVocab: File)
                     encoder = path("encoder.int8.onnx"), decoder = path("decoder.int8.onnx"),
                     joiner = path("joiner.int8.onnx")),
                 tokens = path("tokens.txt"), modelType = "nemo_transducer", provider = "cpu",
-                numThreads = 2, debug = false, modelingUnit = "bpe", bpeVocab = bpeVocab.absolutePath),
-            decodingMethod = "modified_beam_search", maxActivePaths = 4,
-            // Default strength: stronger values were seen forcing a hotword over unrelated speech.
-            hotwordsScore = HOTWORDS_SCORE))
+                numThreads = 2, debug = false),
+            decodingMethod = "greedy_search"))
     }
     fun recognize(samples: FloatArray, vocabulary: Vocabulary = Vocabulary.EMPTY): String {
         val decoder = checkNotNull(recognizer)
-        val stream = vocabulary.streamHotwords?.let { decoder.createStream(it) } ?: decoder.createStream()
+        val stream = decoder.createStream()
         return try {
             stream.acceptWaveform(samples, 16_000)
             decoder.decode(stream)
@@ -44,26 +44,6 @@ class LocalRecognizer(private val files: ModelFiles, private val bpeVocab: File)
     fun segmenter(): SileroSegmenter = SileroSegmenter(files.vadFile)
     override fun close() { recognizer?.release(); recognizer = null }
     private fun path(name: String) = File(files.parakeetDir, name).absolutePath
-
-    companion object {
-        const val HOTWORDS_SCORE = 1.5f
-
-        /**
-         * The export ships no SentencePiece model, only `tokens.txt`. Hotwords are split into model pieces with this
-         * derived vocabulary: one equal score per piece, so a word is cut into the fewest known pieces (for example
-         * "Parakeet" → ▁Par ake et). Rewritten only when it differs; it holds no user data.
-         */
-        fun writeBpeVocab(tokens: File, target: File) {
-            val content = tokens.readLines(Charsets.UTF_8).mapNotNull { line ->
-                line.substringBeforeLast(' ', "").takeIf { it.isNotEmpty() }
-            }.joinToString("") { "$it\t-1\n" }
-            if (target.isFile && target.readText(Charsets.UTF_8) == content) return
-            check(target.parentFile!!.isDirectory || target.parentFile!!.mkdirs())
-            val pending = File(target.parentFile, target.name + ".pending")
-            pending.writeText(content, Charsets.UTF_8)
-            check(pending.renameTo(target)) { "bpe.vocab" }
-        }
-    }
 }
 
 class SileroSegmenter(file: File) : SpeechSegmenter, AutoCloseable {
@@ -75,11 +55,21 @@ class SileroSegmenter(file: File) : SpeechSegmenter, AutoCloseable {
         sampleRate = 16_000, numThreads = 1, provider = "cpu", debug = false))
     private val framer = PcmFramer()
     private val padder = SegmentPadder()
+    private var speechStart = -1L
     override fun accept(samples: FloatArray): List<FloatArray> = acceptTimed(samples).map { it.samples }
     fun acceptTimed(samples: FloatArray): List<TimedSpeech> {
         val result = mutableListOf<TimedSpeech>()
         padder.write(samples)
-        framer.accept(samples) { vad.acceptWaveform(it); drain(result) }
+        framer.accept(samples) { frame ->
+            vad.acceptWaveform(frame)
+            drain(result)
+            if (vad.isSpeechDetected()) {
+                if (speechStart < 0L) speechStart = (framer.sampleCount - frame.size).coerceAtLeast(0L)
+                if (speechStart < padder.emittedEnd) speechStart = padder.emittedEnd
+            } else {
+                speechStart = -1L
+            }
+        }
         return result
     }
     override fun finish(): List<FloatArray> = finishTimed().map { it.samples }
@@ -88,7 +78,14 @@ class SileroSegmenter(file: File) : SpeechSegmenter, AutoCloseable {
         framer.finish { vad.acceptWaveform(it); drain(result) }
         vad.flush()
         drain(result)
+        speechStart = -1L
         return result
+    }
+    override fun preview(minSamples: Int, maxSamples: Int): FloatArray? {
+        if (!vad.isSpeechDetected() || speechStart < 0L) return null
+        val count = (padder.written - speechStart).coerceAtLeast(0L).toInt()
+        if (count < minSamples) return null
+        return padder.peek(speechStart, count, maxSamples)
     }
     private fun drain(result: MutableList<TimedSpeech>) {
         while (!vad.empty()) {

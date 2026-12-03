@@ -23,9 +23,6 @@ class ModelManager(context: Context) {
         vadFile = File(installed, ModelCatalog.vad.name),
     )
 
-    /** Derived from the verified tokens.txt when the recognizer loads (hotword splitting); not a model file. */
-    val bpeVocab = File(root, "bpe.vocab")
-
     /** Fast startup: a versioned verification marker AND exact file sizes are required. */
     fun isReady(): Boolean = readyInstallation(installed, legacyMarkers = ModelCatalog.legacyMarkers)
 

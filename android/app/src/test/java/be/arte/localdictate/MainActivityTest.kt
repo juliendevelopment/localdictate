@@ -52,7 +52,7 @@ class MainActivityTest {
                 java.io.File(compose.activity.filesDir, "dictation/vocabulary.txt").readText())
             assertEquals(listOf("Parakeet"), controller.vocabulary.hotwords)
             assertEquals("le modèle Parakeet", controller.vocabulary.apply("le modèle para kit"))
-            assertTrue(controller.state.value.message.startsWith("Mots enregistrés : 1 mot(s) favori(s), 1 remplacement(s)."))
+            assertTrue(controller.state.value.message.startsWith("Mots enregistrés : 1 remplacement(s), appliqué(s)"))
         }
         compose.onNodeWithTag("vocabulary-save").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithTag("mode-meeting").performScrollTo().performClick()
@@ -76,6 +76,22 @@ class MainActivityTest {
         compose.onNodeWithTag("mode-meeting").performScrollTo().performClick()
         compose.onNodeWithTag("stop-delay").assertDoesNotExist()
         compose.runOnIdle { controller.saveStopDelay(be.arte.localdictate.session.StopDelay.DEFAULT_MS) }
+    }
+    @Test fun showSubtitlesDefaultsToTrueAndIsSavedPrivately() {
+        compose.runOnIdle {
+            compose.activity.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+            controller.saveShowSubtitles(true)
+        }
+        compose.onNodeWithTag("show-subtitles").performScrollTo().assertIsOn().performClick()
+        compose.onNodeWithTag("show-subtitles").assertIsOff()
+        compose.runOnIdle {
+            assertFalse(controller.state.value.showSubtitles)
+            assertFalse(compose.activity.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+                .getBoolean("show_subtitles", true))
+        }
+        compose.onNodeWithTag("mode-meeting").performScrollTo().performClick()
+        compose.onNodeWithTag("show-subtitles").assertDoesNotExist()
+        compose.runOnIdle { controller.saveShowSubtitles(true) }
     }
     @Test fun dictationDiagnosticIsShownOnlyWhenPresent() {
         compose.onNodeWithTag("session-diagnostic").assertDoesNotExist()

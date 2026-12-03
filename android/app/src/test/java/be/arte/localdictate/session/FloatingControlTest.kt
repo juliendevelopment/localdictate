@@ -122,4 +122,75 @@ class FloatingControlTest {
         assertEquals("Non inséré • texte copié, collez-le", status())
         bubble.close()
     }
+
+    @Test fun centersAtBottomWithLiveSubtitlesWhileDictatingAndReturnsToEdgeAtRest() {
+        val bubble = FloatingControl(context, {}, {}, {}, {})
+        val root = windows.single()
+        fun measureAndIdle() {
+            ShadowLooper.idleMainLooper()
+            root.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+            ShadowLooper.idleMainLooper()
+        }
+        val subtitle = root.findViewWithTag<android.widget.TextView>("live-subtitle")
+        val screenW = context.resources.displayMetrics.widthPixels
+
+        bubble.render(DictationState(phase = Phase.ARMED))
+        measureAndIdle()
+        val restX = (root.layoutParams as WindowManager.LayoutParams).x
+        val restY = (root.layoutParams as WindowManager.LayoutParams).y
+        assertEquals(View.GONE, subtitle.visibility)
+
+        bubble.render(DictationState(
+            phase = Phase.RECORDING,
+            micLive = true,
+            transcript = "Bonjour tout le monde",
+            livePartial = "en train de parler",
+        ))
+        repeat(6) { bubble.level(0.25f); ShadowLooper.idleMainLooper() }
+        measureAndIdle()
+        snapshot(root, "recording-subtitles")
+        val activeX = (root.layoutParams as WindowManager.LayoutParams).x
+        val activeY = (root.layoutParams as WindowManager.LayoutParams).y
+        assertEquals((screenW - root.width) / 2, activeX)
+        assertTrue(activeY > restY)
+        assertEquals(View.VISIBLE, subtitle.visibility)
+        assertEquals("Bonjour tout le monde en train de parler", subtitle.text.toString())
+
+        // Turning off showSubtitles hides the subtitle card immediately while keeping the pill centered.
+        bubble.render(DictationState(
+            phase = Phase.RECORDING,
+            micLive = true,
+            transcript = "Bonjour tout le monde",
+            livePartial = "en train de parler",
+            showSubtitles = false,
+        ))
+        measureAndIdle()
+        assertEquals(View.GONE, subtitle.visibility)
+
+        // Returning to ARMED hides the subtitle (even if uninserted text is kept) and docks back to the right edge.
+        bubble.render(DictationState(phase = Phase.ARMED, transcript = "Texte conservé"))
+        measureAndIdle()
+        assertEquals(View.GONE, subtitle.visibility)
+        assertEquals(restX + 56, (root.layoutParams as WindowManager.LayoutParams).x + root.width)
+        assertEquals(restY, (root.layoutParams as WindowManager.LayoutParams).y)
+
+        bubble.render(DictationState(phase = Phase.ARMED))
+        measureAndIdle()
+        assertEquals(restX, (root.layoutParams as WindowManager.LayoutParams).x)
+        assertEquals(restY, (root.layoutParams as WindowManager.LayoutParams).y)
+        bubble.close()
+    }
+
+    @Test fun subtitleTextTruncatesCleanlyOnWordBoundaries() {
+        assertEquals(SubtitleParts(false, "", ""), SubtitleText.split("", ""))
+        assertEquals(SubtitleParts(false, "Bonjour.", "suite"), SubtitleText.split("  Bonjour. ", " suite "))
+        val longConfirmed = (1..30).joinToString(" ") { "mot$it" }
+        val parts = SubtitleText.split(longConfirmed, "fin en direct", maxChars = 48)
+        assertTrue(parts.truncated)
+        assertEquals("fin en direct", parts.partial)
+        assertTrue(parts.confirmed.endsWith("mot30"))
+        assertTrue(parts.confirmed.length + 1 + parts.partial.length <= 48)
+    }
 }

@@ -154,7 +154,7 @@ class MeetingService : Service() {
             check(dictation.models.isReady()) // No prepare/download from this service.
             persist(checkNotNull(session).copy(phase = MeetingPhase.TRANSCRIBING))
             notifyProgress("Transcription locale, micro fermé")
-            engine = LocalRecognizer(dictation.models.modelFiles, dictation.models.bpeVocab)
+            engine = LocalRecognizer(dictation.models.modelFiles)
             engine.load()
             if (cancelled || destroyed) throw CancellationException()
             vad = engine.segmenter()

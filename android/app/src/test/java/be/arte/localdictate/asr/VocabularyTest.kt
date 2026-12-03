@@ -2,7 +2,6 @@ package be.arte.localdictate.asr
 
 import java.io.File
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,7 +18,8 @@ class VocabularyTest {
         assertEquals(listOf("Parakeet", "Paseo", "LocalDictate"), vocabulary.hotwords)
         assertEquals(listOf(Vocabulary.Replacement("para kit", "Parakeet"),
             Vocabulary.Replacement("local dictée", "LocalDictate")), vocabulary.replacements)
-        assertEquals("Parakeet/Paseo/LocalDictate", vocabulary.streamHotwords)
+        // Only "Paseo" is a word alone: the others are the wanted side of a replacement.
+        assertEquals(1, vocabulary.standaloneWords)
     }
 
     @Test fun replacementsMatchWholeWordsIgnoringCaseAndSpacing() {
@@ -41,7 +41,7 @@ class VocabularyTest {
         val vocabulary = Vocabulary.parse("=> rien\nrien =>\n" + "x".repeat(61) + "\nTCP/IP\nmot :3\nmot => mot")
         assertEquals(listOf("TCP IP", "mot 3", "mot"), vocabulary.hotwords)
         assertTrue(vocabulary.replacements.isEmpty())
-        assertNull(Vocabulary.parse("  \n# seul commentaire").streamHotwords)
+        assertEquals(0, Vocabulary.parse("  \n# seul commentaire").standaloneWords)
         assertTrue(Vocabulary.parse("").isEmpty)
     }
 

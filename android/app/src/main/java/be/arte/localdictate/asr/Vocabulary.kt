@@ -8,8 +8,8 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
 /**
  * The user's own words, typed in the app, one entry per line:
- * - `Parakeet`: a **hotword**, favoured by the recognizer's beam search (sherpa-onnx contextual biasing). It helps
- *   when the spoken word is close to it; it never forces it.
+ * - `Parakeet`: a **hotword**. Parsed and kept as typed, but no longer used by the recognizer since greedy search
+ *   replaced beam search (see LocalRecognizer: beam search dropped whole sentences on long segments).
  * - `para kit => Parakeet`: a **replacement**, applied to the recognized text (whole words, case ignored). Sure,
  *   but only for an error that comes back the same way.
  *
@@ -20,8 +20,8 @@ data class Vocabulary(val hotwords: List<String> = emptyList(), val replacements
 
     val isEmpty get() = hotwords.isEmpty() && replacements.isEmpty()
 
-    /** Per-stream hotwords for sherpa-onnx (`/` separates entries), or null when there are none. */
-    val streamHotwords: String? get() = hotwords.takeIf { it.isNotEmpty() }?.joinToString("/")
+    /** Lines that are only a word (no `=>`): they have no effect on the text any more. */
+    val standaloneWords: Int get() = hotwords.count { word -> replacements.none { it.wanted == word } }
 
     // Longest first, so "para kit" wins over "para"; letters and digits around a match keep it from cutting a word.
     private val pattern: Regex? = replacements.takeIf { it.isNotEmpty() }?.let { items ->

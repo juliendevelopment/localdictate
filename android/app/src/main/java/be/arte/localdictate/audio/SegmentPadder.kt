@@ -17,7 +17,8 @@ class SegmentPadder(
     private val ring = FloatArray(capacity)
     var written: Long = 0
         private set
-    private var emittedEnd = 0L
+    var emittedEnd: Long = 0L
+        private set
 
     fun write(samples: FloatArray) {
         var offset = 0
@@ -36,6 +37,18 @@ class SegmentPadder(
         val to = minOf(start + length + after, written)
         if (to <= from) return null
         emittedEnd = to
+        return TimedSpeech(from, slice(from, to))
+    }
+
+    /** Reads an in-progress utterance with its pre-roll margin without advancing [emittedEnd]. */
+    fun peek(start: Long, length: Int, maxLength: Int = 12 * 16_000): FloatArray? {
+        val to = minOf(start + length, written)
+        val from = maxOf(start - before, emittedEnd, written - ring.size, to - maxLength, 0L)
+        if (to <= from) return null
+        return slice(from, to)
+    }
+
+    private fun slice(from: Long, to: Long): FloatArray {
         val result = FloatArray((to - from).toInt())
         var index = from
         var offset = 0
@@ -46,7 +59,7 @@ class SegmentPadder(
             offset += count
             index += count
         }
-        return TimedSpeech(from, result)
+        return result
     }
 
     /** Audio for the speech segment [start, start + length), widened by the margins that are still available. */

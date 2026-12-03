@@ -40,4 +40,17 @@ class SegmentPadderTest {
         assertEquals(7L, timed!!.startSample)
         assertArrayEquals(ramp(7, 10), timed.samples, 0f)
     }
+
+    @Test fun peekIncludesPreMarginWithoutAdvancingEmittedEnd() {
+        val padder = SegmentPadder(rate = 10, before = 3, after = 3, capacity = 20)
+        padder.write(ramp(0, 25))
+        padder.widenTimed(start = 6, length = 4)
+        assertEquals(13L, padder.emittedEnd)
+        val preview = padder.peek(start = 15, length = 6, maxLength = 10)
+        org.junit.Assert.assertNotNull(preview)
+        assertArrayEquals(ramp(13, 8), preview!!, 0f)
+        assertEquals(13L, padder.emittedEnd)
+        val capped = padder.peek(start = 15, length = 8, maxLength = 4)
+        assertArrayEquals(ramp(19, 4), capped!!, 0f)
+    }
 }

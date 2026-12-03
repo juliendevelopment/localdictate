@@ -50,6 +50,10 @@ data class DictationState(
     val vocabulary: String = "",
     /** Microphone kept open this long after ✓ (see [StopDelay]); ✕ and disarming close it at once. */
     val stopDelayMs: Long = StopDelay.DEFAULT_MS,
+    /** Live unsegmented utterance while speaking (memory only, cleared when segmented or stopped). */
+    val livePartial: String = "",
+    /** Shows progressive subtitles above the centered dictation pill while speaking. */
+    val showSubtitles: Boolean = true,
 )
 
 class DictationController(private val app: Application) {
@@ -77,6 +81,8 @@ class DictationController(private val app: Application) {
         }
         runCatching { StopDelay.clamp(preferences.getLong(STOP_DELAY, StopDelay.DEFAULT_MS)) }
             .onSuccess { delay -> update { it.copy(stopDelayMs = delay) } }
+        runCatching { preferences.getBoolean(SHOW_SUBTITLES, true) }
+            .onSuccess { enabled -> update { it.copy(showSubtitles = enabled) } }
         runCatching { statsStore.read() }.onSuccess { weeks -> update { it.copy(stats = weeks) } }
         runCatching { journal.read() }.onSuccess { record ->
             update { it.copy(transcript = record.text, message = when {
@@ -150,14 +156,19 @@ class DictationController(private val app: Application) {
             val parsed = Vocabulary.parse(text)
             vocabulary = parsed
             update { it.copy(vocabulary = text.take(Vocabulary.MAX_TEXT_CHARS), error = null,
-                message = "Mots enregistrés : ${parsed.hotwords.size} mot(s) favori(s), ${parsed.replacements.size} remplacement(s). " +
-                    "Appliqués à la prochaine dictée et à la prochaine transcription de réunion.") }
+                message = "Mots enregistrés : ${parsed.replacements.size} remplacement(s), appliqué(s) à la prochaine dictée " +
+                    "et à la prochaine transcription de réunion." +
+                    (if (parsed.standaloneWords > 0) " ${parsed.standaloneWords} ligne(s) sans « => » : sans effet." else "")) }
         }.onFailure { update { state -> state.copy(error = "Impossible d’enregistrer la liste de mots.") } }
     }
     fun saveStopDelay(ms: Long) {
         val delay = StopDelay.clamp(ms)
         preferences.edit().putLong(STOP_DELAY, delay).apply()
         update { it.copy(stopDelayMs = delay) }
+    }
+    fun saveShowSubtitles(enabled: Boolean) {
+        preferences.edit().putBoolean(SHOW_SUBTITLES, enabled).apply()
+        update { it.copy(showSubtitles = enabled) }
     }
     fun clearHistory() {
         runCatching { historyStore.clear() }.onSuccess { update { it.copy(history = emptyList()) } }
@@ -176,5 +187,8 @@ class DictationController(private val app: Application) {
                 it.message.substringAfter("Dernier résultat : ").takeUnless { m -> m.startsWith("Texte copié") }.orEmpty()) }
         }.onFailure { update { state -> state.copy(error = "Copie refusée par Android. Transcription conservée ici.") } }
     }
-    private companion object { const val STOP_DELAY = "stop_delay_ms" }
+    private companion object {
+        const val STOP_DELAY = "stop_delay_ms"
+        const val SHOW_SUBTITLES = "show_subtitles"
+    }
 }
