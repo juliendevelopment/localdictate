@@ -1,6 +1,6 @@
 # LocalDictate status
 
-## Situation on 18 November 2026
+## Situation on 4 December 2026
 
 **Dictation** ships as signed APKs on GitHub releases. Versions 0.1.0 to 0.2.0 were published while the repository was private (kept in a private archive with the original history); the public repository starts with **v0.2.1**, same app as 0.2.0 plus the Apache 2.0 license and English documentation. The app is installed and tested by the maintainer on a Pixel with Google Keep, a messaging app and Gboard.
 
@@ -18,9 +18,9 @@ The **meeting** mode (sequential 2-hour recording, then local transcript to copy
 
 **v0.3.13** is released (21 November 2026, [release notes](releases/v0.3.13.md)), maintainer request: during the last minute of a dictation (from 14:00 of captured audio) the bubble's pill turns red and shows « Arrêt automatique dans m:ss • texte conservé »; at 15:00 the microphone stops by itself and the text follows exactly the ✓ path (history first, then insertion at the cursor, otherwise automatic copy to the clipboard), with « Limite de 15 minutes atteinte. » in front of the outcome message. Host-tested only (Robolectric bubble render, limit boundaries, existing pipeline test that the budget stop raises no error). Precise next action: on the phone, one dictation past 15 minutes in Keep: red pill and countdown from 14:00, automatic stop at 15:00, text inserted (or copied) and in the history.
 
-**v0.3.14** is released (3 December 2026, [release notes](releases/v0.3.14.md)):
-- **Greedy search restored** (maintainer report, 21 November 2026: on 1–2 minute dictations the last sentence of about 3 s was missing despite the stop delay): modified beam search used since v0.3.9 dropped whole sentences at the end of long segments (2 of 29 segments of about 17 s lost their last sentence of 14 words; greedy search kept it; details in [architecture.md](architecture.md#users-words-v039)). `entendu => voulu` replacements still apply; plain word lines are kept as typed without biasing decoding.
-- **Centered active bubble and live progressive subtitles** (maintainer request, 3 December 2026, matching Linux `aba83a4`): while dictating or processing, `FloatingControl` centers horizontally at the bottom above any visible IME / navigation bar and displays progressive subtitles above the pill (confirmed segments in white, unsegmented in-progress utterance from `SileroSegmenter.preview()` / `SegmentPadder.peek()` in grey, decoded only when no finalized VAD segment is waiting; nothing is pasted until stop, and the bubble returns to its docked screen edge at rest; toggle « Sous-titres au-dessus de la bulle » in « Réglages »). Host-tested only (JVM/Robolectric tests, lint, debug and release APKs). Precise next action: steps 8 and 9 of the phone session.
+**v0.3.14** is released (3 December 2026, [release notes](releases/v0.3.14.md)): greedy search restored (`entendu => voulu` replacements kept) and live progressive subtitles added above the active pill (centered at the bottom on v0.3.14).
+
+**v0.3.15** is released (4 December 2026, [release notes](releases/v0.3.15.md)): fixes two issues reported on the v0.3.14 phone check — `FloatingControl`'s button row now uses explicit `WRAP_CONTENT` layout parameters so short live subtitles (1–2 words) no longer clip the pill or hide ✓, and the active Android pill stays at its resting screen edge and vertical anchor with subtitles above it rather than moving to bottom-center (bottom-center stays Linux-only). Host-tested only (Robolectric `AT_MOST` layout tests, lint, debug and release APKs). Precise next action: steps 8 and 9 of the phone session.
 
 Verified on the phone:
 
@@ -42,7 +42,7 @@ A Linux desktop port of the dictation lives in `linux/` (Python, GTK 4/libadwait
 
 ## Next phone session
 
-**Precise next action.** One sitting of about 30 minutes on the Pixel, with the v0.3.14 APK from the GitHub release. Steps and boxes: [acceptation-pixel.md](acceptation-pixel.md). For each step, if something fails, report the « Diagnostic : … » line and the message under « Durée capturée » (dictation), or the state and message in the « Réunion » tab (meeting).
+**Precise next action.** One sitting of about 30 minutes on the Pixel, with the v0.3.15 APK from the GitHub release. Steps and boxes: [acceptation-pixel.md](acceptation-pixel.md). For each step, if something fails, report the « Diagnostic : … » line and the message under « Durée capturée » (dictation), or the state and message in the « Réunion » tab (meeting).
 
 0. **Model preparation** (v0.3.9): on the updated Pixel, « Modèles prêts » with no download. If a phone or work profile without the model is available, « Préparer » downloads about 670 MB and ends « Modèles prêts ».
 1. **Start of speech and soft speech** (v0.3.7, v0.3.8; items 1 and 2): a short phrase spoken right after the tap, three times; then soft, normal and loud voice in one dictation. Note the diagnostic line each time.
@@ -54,7 +54,7 @@ A Linux desktop port of the dictation lives in `linux/` (Python, GTK 4/libadwait
 
 7. **Stop delay** (v0.3.10): say a sentence and tap ✓ immediately after the last word, three times; the last word must be in the text. If words are still cut at 0.5 s, try 1 s in « Réglages » and report which value works.
 8. **Long dictation, nothing missing** (greedy search again): speak continuously for 2 minutes in Keep, end with a distinctive sentence, tap ✓; the whole text, including the last sentence, must be inserted and in the history. Twice. If a sentence is still missing, say whether it is at the end or in the middle, and report the diagnostic line.
-9. **Centered active bubble and live subtitles**: in Keep with Gboard open, tap the edge bubble: the pill centers above Gboard without closing it or stealing the cursor, words appear progressively above the pill as you speak, and ✓ inserts the final text once and returns the square bubble to the screen edge.
+9. **Edge-anchored active bubble and live subtitles**: in Keep with Gboard open, tap the edge bubble: the pill expands in place at its resting edge and vertical position (not bottom-center) without closing Gboard or stealing the cursor; both short (1–2 words) and long live subtitles appear above the pill without clipping ✕, the waveform, or ✓, and ✓ inserts the final text once and returns the square bubble to its resting edge.
 
 ## Known issues
 
@@ -112,6 +112,7 @@ Procedure: [ci.md](ci.md#releases). Never move a tag whose release exists. Versi
 | 0.3.12 | Meeting: optional chaining at the 2-hour limit (off by default), visible notification with status-bar icon and chronometer opening « Réunion »; bubble drop-on-✕ fixed. Host-tested only |
 | 0.3.13 | Dictation: red pill and countdown during the last minute; automatic stop at 15:00 announced, text inserted or copied as with ✓. Host-tested only |
 | 0.3.14 | Dictation: active pill centered at the bottom above the keyboard with live progressive subtitles above it; greedy search restored so long segments keep their final sentence (`entendu => voulu` replacements kept). Host-tested only |
+| 0.3.15 | Dictation: short live subtitles no longer clip the pill or hide ✓; active pill stays at its resting screen edge and vertical anchor on Android (bottom-center stays Linux-only). Host-tested only |
 
 ## Agreed scope
 
