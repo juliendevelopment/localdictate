@@ -123,42 +123,114 @@ class FloatingControlTest {
         bubble.close()
     }
 
-    @Test fun centersAtBottomWithLiveSubtitlesWhileDictatingAndReturnsToEdgeAtRest() {
+    @Test fun shortAndLongSubtitlesNeverClipThePillOrConfirmButton() {
         val bubble = FloatingControl(context, {}, {}, {}, {})
-        val root = windows.single()
+        val root = windows.single() as android.widget.LinearLayout
+        val screenW = context.resources.displayMetrics.widthPixels
+        val screenH = context.resources.displayMetrics.heightPixels
+        val density = context.resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
         fun measureAndIdle() {
             ShadowLooper.idleMainLooper()
-            root.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            root.measure(
+                View.MeasureSpec.makeMeasureSpec(screenW, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(screenH, View.MeasureSpec.AT_MOST),
+            )
             root.layout(0, 0, root.measuredWidth, root.measuredHeight)
             ShadowLooper.idleMainLooper()
         }
         val subtitle = root.findViewWithTag<android.widget.TextView>("live-subtitle")
+        val row = root.getChildAt(1) as android.widget.LinearLayout
+        val cancel = row.getChildAt(0)
+        val center = row.getChildAt(1)
+        val confirm = row.getChildAt(2)
+        val expectedPillWidth = dp(56 + 8 + 150 + 8 + 56)
+
+        // Short subtitle narrower than the 278dp pill must not clip the waveform pill or ✓ button.
+        bubble.render(DictationState(phase = Phase.RECORDING, micLive = true, livePartial = "So see it."))
+        repeat(6) { bubble.level(0.25f); ShadowLooper.idleMainLooper() }
+        measureAndIdle()
+        assertEquals(View.VISIBLE, subtitle.visibility)
+        assertTrue(subtitle.width < row.width)
+        assertEquals(dp(56), cancel.width)
+        assertEquals(dp(150), center.width)
+        assertEquals(dp(56), confirm.width)
+        assertTrue(confirm.right <= row.width)
+        assertTrue(row.right <= root.width)
+        assertTrue(root.width >= expectedPillWidth)
+        snapshot(root, "recording-short-subtitle")
+
+        // Longer subtitle stays aligned with the right-docked pill and leaves ✓ unclipped.
+        bubble.render(DictationState(
+            phase = Phase.RECORDING,
+            micLive = true,
+            transcript = "Ceci est un test ça marche mieux quand il y a",
+            livePartial = "plus de texte.",
+        ))
+        measureAndIdle()
+        assertEquals(View.VISIBLE, subtitle.visibility)
+        assertEquals(root.width, row.right)
+        assertEquals(dp(56), confirm.width)
+        snapshot(root, "recording-subtitles")
+
+        // Processing with a short subtitle also keeps the pill at full width.
+        bubble.render(DictationState(phase = Phase.PROCESSING, livePartial = "Ok"))
+        measureAndIdle()
+        assertEquals(dp(150), center.width)
+        assertTrue(root.width >= dp(150))
+        bubble.close()
+    }
+
+    @Test fun staysAtRestingEdgeAndVerticalAnchorWithSubtitlesDuringDictation() {
+        val bubble = FloatingControl(context, {}, {}, {}, {})
+        val root = windows.single() as android.widget.LinearLayout
         val screenW = context.resources.displayMetrics.widthPixels
+        val screenH = context.resources.displayMetrics.heightPixels
+        val density = context.resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        fun measureAndIdle() {
+            ShadowLooper.idleMainLooper()
+            root.measure(
+                View.MeasureSpec.makeMeasureSpec(screenW, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(screenH, View.MeasureSpec.AT_MOST),
+            )
+            root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+            ShadowLooper.idleMainLooper()
+        }
+        val subtitle = root.findViewWithTag<android.widget.TextView>("live-subtitle")
+        val row = root.getChildAt(1)
+        val params = root.layoutParams as WindowManager.LayoutParams
 
         bubble.render(DictationState(phase = Phase.ARMED))
         measureAndIdle()
-        val restX = (root.layoutParams as WindowManager.LayoutParams).x
-        val restY = (root.layoutParams as WindowManager.LayoutParams).y
+        val restX = params.x
+        val restY = params.y
+        val restRight = restX + root.width
         assertEquals(View.GONE, subtitle.visibility)
+
+        bubble.render(DictationState(phase = Phase.RECORDING, micLive = true))
+        measureAndIdle()
+        assertEquals(restRight, params.x + root.width)
+        assertEquals(restY, params.y)
+
+        bubble.render(DictationState(phase = Phase.RECORDING, micLive = true, livePartial = "So see it."))
+        measureAndIdle()
+        assertEquals(View.VISIBLE, subtitle.visibility)
+        assertEquals(restRight, params.x + root.width)
+        assertEquals(restY, params.y + row.top)
 
         bubble.render(DictationState(
             phase = Phase.RECORDING,
             micLive = true,
-            transcript = "Bonjour tout le monde",
+            transcript = "Bonjour tout le monde voici une phrase plus longue",
             livePartial = "en train de parler",
         ))
-        repeat(6) { bubble.level(0.25f); ShadowLooper.idleMainLooper() }
         measureAndIdle()
-        snapshot(root, "recording-subtitles")
-        val activeX = (root.layoutParams as WindowManager.LayoutParams).x
-        val activeY = (root.layoutParams as WindowManager.LayoutParams).y
-        assertEquals((screenW - root.width) / 2, activeX)
-        assertTrue(activeY > restY)
         assertEquals(View.VISIBLE, subtitle.visibility)
-        assertEquals("Bonjour tout le monde en train de parler", subtitle.text.toString())
+        assertEquals(restRight, params.x + root.width)
+        assertEquals(restY, params.y + row.top)
 
-        // Turning off showSubtitles hides the subtitle card immediately while keeping the pill centered.
+        // Turning off showSubtitles hides the subtitle card immediately while keeping the pill anchored.
         bubble.render(DictationState(
             phase = Phase.RECORDING,
             micLive = true,
@@ -168,18 +240,20 @@ class FloatingControlTest {
         ))
         measureAndIdle()
         assertEquals(View.GONE, subtitle.visibility)
+        assertEquals(restRight, params.x + root.width)
+        assertEquals(restY, params.y)
 
-        // Returning to ARMED hides the subtitle (even if uninserted text is kept) and docks back to the right edge.
+        // Returning to ARMED hides the subtitle (even if uninserted text is kept) and stays at the resting edge.
         bubble.render(DictationState(phase = Phase.ARMED, transcript = "Texte conservé"))
         measureAndIdle()
         assertEquals(View.GONE, subtitle.visibility)
-        assertEquals(restX + 56, (root.layoutParams as WindowManager.LayoutParams).x + root.width)
-        assertEquals(restY, (root.layoutParams as WindowManager.LayoutParams).y)
+        assertEquals(restRight, params.x + root.width)
 
         bubble.render(DictationState(phase = Phase.ARMED))
         measureAndIdle()
-        assertEquals(restX, (root.layoutParams as WindowManager.LayoutParams).x)
-        assertEquals(restY, (root.layoutParams as WindowManager.LayoutParams).y)
+        assertEquals(restX, params.x)
+        assertEquals(restY, params.y)
+        assertEquals(dp(56), root.width)
         bubble.close()
     }
 

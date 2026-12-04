@@ -8,7 +8,6 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.SpannableStringBuilder
@@ -24,9 +23,9 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
- * Non-focusable overlay: a small square docked at the screen edge at rest, and while dictating a bottom-centered
- * [✕ | live level | ✓] pill (above the keyboard/navigation bar) with live progressive subtitles above it.
- * Dragging it onto the ✕ target at the bottom at rest hides it (the service stays armed with the microphone closed);
+ * Non-focusable overlay: a small square docked at the screen edge at rest, expanding in place into a
+ * [✕ | live level | ✓] pill while dictating with live progressive subtitles above it. Dragging it onto
+ * the ✕ target at the bottom at rest hides it (the service stays armed with the microphone closed);
  * [show] brings it back. Drag never starts a capture.
  */
 class FloatingControl(
@@ -87,8 +86,9 @@ class FloatingControl(
         gravity = Gravity.END
         addView(subtitle, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(8) })
-        addView(row)
+        ).apply { bottomMargin = dp(SUBTITLE_GAP) })
+        addView(row, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(status, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             .apply { topMargin = dp(6) })
     }
@@ -111,15 +111,14 @@ class FloatingControl(
     }
     private var mode: Mode? = null
     private var dockRight = true
-    private var restY = (screenHeight() * 0.55f).toInt()
-    private var activeDragged = false
+    private var anchorY = (screenHeight() * 0.55f).toInt()
+    private var lastRowTop = 0
     private var isDragging = false
     private var shown = false
     private var targetShown = false
     private var screenKept = false
     private var shownStatus = ""
     private var shownSubtitleKey = ""
-    private var lastBottomInset = -1
     private var warned = false
     private val hideStatus = Runnable { status.visibility = View.GONE }
     private val pendingLevel = AtomicBoolean(false)
@@ -129,7 +128,11 @@ class FloatingControl(
         cancel.setOnClickListener { if (mode == Mode.RECORDING) onCancel() }
         confirm.setOnClickListener { if (mode == Mode.RECORDING) onConfirm() }
         root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or2, ob ->
-            if (r - l != or2 - ol || b - t != ob - ot) root.post { if (!isDragging) dock() }
+            val rowTop = row.top
+            if (r - l != or2 - ol || b - t != ob - ot || rowTop != lastRowTop) {
+                lastRowTop = rowTop
+                root.post { if (!isDragging) dock() }
+            }
         }
         installDrag()
         show()
@@ -166,10 +169,8 @@ class FloatingControl(
         }
         val modeChanged = next != mode
         if (modeChanged) {
-            val wasActive = active()
             mode = next
             val pill = active()
-            if (pill && !wasActive) activeDragged = false
             cancel.visibility = if (mode == Mode.RECORDING) View.VISIBLE else View.GONE
             confirm.visibility = if (mode == Mode.RECORDING) View.VISIBLE else View.GONE
             center.layoutParams = (center.layoutParams as LinearLayout.LayoutParams).apply { width = dp(if (pill) PILL else BUTTON) }
@@ -222,11 +223,6 @@ class FloatingControl(
                 subtitle.visibility = View.VISIBLE
             }
             root.post { if (!isDragging) dock() }
-        }
-        val inset = if (active()) bottomInset() else -1
-        if (inset != lastBottomInset) {
-            lastBottomInset = inset
-            if (active() && !isDragging) root.post { if (!isDragging) dock() }
         }
         val limitReached = mode == Mode.PROCESSING && DictationLimit.reached(state.durationMs)
         val message = state.error ?: state.notice ?: when {
@@ -283,12 +279,9 @@ class FloatingControl(
                     else {
                         val dismiss = targetShown && overTarget(event.rawX, event.rawY)
                         showTarget(false)
-                        if (dismiss) hide() else if (active()) {
-                            activeDragged = true
-                            dock()
-                        } else {
+                        if (dismiss) hide() else {
                             dockRight = params.x + root.width / 2 > screenWidth() / 2
-                            restY = params.y
+                            anchorY = (params.y + rowTopOffset()).coerceIn(0, (screenHeight() - dp(BUTTON)).coerceAtLeast(0))
                             dock()
                         }
                     }
@@ -338,12 +331,12 @@ class FloatingControl(
         if (shown) runCatching { manager.updateViewLayout(root, params) }
     }
 
-    private fun bottomInset(): Int = if (Build.VERSION.SDK_INT >= 30) {
-        runCatching {
-            manager.currentWindowMetrics.windowInsets
-                .getInsets(WindowInsets.Type.ime() or WindowInsets.Type.navigationBars()).bottom
-        }.getOrDefault(dp(24))
-    } else dp(24)
+    private fun rowTopOffset(): Int {
+        if (subtitle.visibility != View.VISIBLE) return 0
+        if (row.top > 0) return row.top
+        val subtitleHeight = subtitle.height.takeIf { it > 0 } ?: subtitle.measuredHeight
+        return if (subtitleHeight > 0) subtitleHeight + dp(SUBTITLE_GAP) else 0
+    }
 
     private fun buildSubtitleSpan(parts: SubtitleParts): CharSequence = SpannableStringBuilder().apply {
         if (parts.truncated) {
@@ -364,21 +357,10 @@ class FloatingControl(
         if (!shown) return
         val w = root.width.takeIf { it > 0 } ?: root.measuredWidth
         val h = root.height.takeIf { it > 0 } ?: root.measuredHeight
-        if (active()) {
-            root.gravity = Gravity.CENTER_HORIZONTAL
-            if (!activeDragged) {
-                params.x = ((screenWidth() - w) / 2).coerceAtLeast(0)
-                params.y = (screenHeight() - h - bottomInset() - dp(BOTTOM_GAP))
-                    .coerceIn(0, (screenHeight() - h).coerceAtLeast(0))
-            } else {
-                params.x = params.x.coerceIn(0, (screenWidth() - w).coerceAtLeast(0))
-                params.y = params.y.coerceIn(0, (screenHeight() - h).coerceAtLeast(0))
-            }
-        } else {
-            root.gravity = if (dockRight) Gravity.END else Gravity.START
-            params.x = if (dockRight) (screenWidth() - w - dp(MARGIN)).coerceAtLeast(0) else dp(MARGIN)
-            params.y = restY.coerceIn(0, (screenHeight() - h).coerceAtLeast(0))
-        }
+        val rowOffset = rowTopOffset()
+        root.gravity = if (dockRight) Gravity.END else Gravity.START
+        params.x = if (dockRight) (screenWidth() - w - dp(MARGIN)).coerceAtLeast(0) else dp(MARGIN)
+        params.y = (anchorY - rowOffset).coerceIn(0, (screenHeight() - h).coerceAtLeast(0))
         runCatching { manager.updateViewLayout(root, params) }
     }
 
@@ -404,7 +386,7 @@ class FloatingControl(
         const val PILL = 150
         const val TARGET = 64
         const val MARGIN = 8
-        const val BOTTOM_GAP = 16
+        const val SUBTITLE_GAP = 8
         val LAVENDER = Color.argb(240, 201, 187, 214)
         val AMBER = Color.argb(240, 240, 200, 120)
         val RED = Color.argb(240, 229, 83, 75)

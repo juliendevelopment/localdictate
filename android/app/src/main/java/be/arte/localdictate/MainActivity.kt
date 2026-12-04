@@ -482,7 +482,7 @@ private fun MeetingChainSection(enabled: Boolean, save: (Boolean) -> Unit) {
     Text("À la limite de 2 heures, l’enregistrement est clôturé et un nouveau démarre aussitôt (une fraction de seconde peut manquer entre les deux). Chaque partie se transcrit à part. S’arrête si l’espace ou le nombre de réunions (20) est atteint. Désactivé par défaut.")
 }
 
-/** Dictation settings: live subtitles above the centered active pill and stop delay after ✓ (see StopDelay). */
+/** Dictation settings: live subtitles above the bubble and stop delay after ✓ (see StopDelay). */
 @Composable
 private fun StopDelaySection(
     saved: Long, save: (Long) -> Unit,
@@ -495,7 +495,7 @@ private fun StopDelaySection(
         Switch(checked = showSubtitles, onCheckedChange = saveShowSubtitles,
             modifier = Modifier.testTag("show-subtitles"))
     }
-    Text("Pendant la dictée, la bulle se centre en bas de l’écran et affiche les mots reconnus au fur et à mesure au-dessus d’elle.")
+    Text("Pendant la dictée, affiche les mots reconnus au fur et à mesure au-dessus de la bulle.")
     Text("Délai avant l’arrêt du micro : ${StopDelay.label(StopDelay.clamp(value.toLong()))}",
         modifier = Modifier.testTag("stop-delay-label"))
     Slider(value = value, onValueChange = { value = it },
