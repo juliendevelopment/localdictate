@@ -9,6 +9,7 @@ import numpy as np
 
 from localdictate.history import History
 from localdictate.settings import Settings, load_settings, save_settings
+from localdictate.vocabulary import MAX_ENTRIES, Replacement, Vocabulary, VocabularyStore, vocabulary_summary
 from localdictate.wav import WavWriter, read_wav, repair_header
 
 
@@ -118,6 +119,66 @@ class SettingsTest(unittest.TestCase):
             self.assertEqual((loaded.gain_db, loaded.input_device), (6.0, "node.name=x"))
             self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
             self.assertEqual(load_settings(Path(directory) / "missing.json"), Settings())
+
+
+class VocabularyTest(unittest.TestCase):
+    def test_lines_are_hotwords_or_replacements(self):
+        vocabulary = Vocabulary.parse("\n".join([
+            "# mes mots",
+            "Parakeet",
+            "",
+            "  Paseo",
+            "para kit => Parakeet",
+            "local dictée=>LocalDictate",
+        ]))
+        self.assertEqual(vocabulary.hotwords, ("Parakeet", "Paseo", "LocalDictate"))
+        self.assertEqual(
+            vocabulary.replacements,
+            (Replacement("para kit", "Parakeet"), Replacement("local dictée", "LocalDictate")),
+        )
+        # Only "Paseo" is a word alone: the others are the wanted side of a replacement.
+        self.assertEqual(vocabulary.standalone_words, 1)
+
+    def test_replacements_match_whole_words_ignoring_case_and_spacing(self):
+        vocabulary = Vocabulary.parse("para kit => Parakeet\npara => PARA\nkit => Kit\nlocal dictée => LocalDictate")
+        self.assertEqual(
+            vocabulary.apply("Le modèle para kit marche, Para   kit et local dictée aussi."),
+            "Le modèle Parakeet marche, Parakeet et LocalDictate aussi.",
+        )
+        # Never inside a longer word.
+        self.assertEqual(vocabulary.apply("parapluie et kitesurf"), "parapluie et kitesurf")
+        self.assertEqual(vocabulary.apply("édélocal dictée"), "édélocal dictée")
+        self.assertEqual(vocabulary.apply("para puis kit."), "PARA puis Kit.")
+        self.assertEqual(vocabulary.apply("rien à changer"), "rien à changer")
+
+    def test_replacement_text_is_literal_even_with_regex_characters(self):
+        vocabulary = Vocabulary.parse("c plus plus => C++ ($1) \\1\na.b => x")
+        self.assertEqual(vocabulary.apply("du c plus plus et aXb"), "du C++ ($1) \\1 et aXb")
+        self.assertEqual(vocabulary.apply("a.b"), "x")
+
+    def test_unusable_lines_are_skipped_and_separators_cleaned(self):
+        vocabulary = Vocabulary.parse("=> rien\nrien =>\n" + "x" * 61 + "\nTCP/IP\nmot :3\nmot => mot")
+        self.assertEqual(vocabulary.hotwords, ("TCP IP", "mot 3", "mot"))
+        self.assertEqual(vocabulary.replacements, ())
+        self.assertEqual(Vocabulary.parse("  \n# seul commentaire").standalone_words, 0)
+        self.assertTrue(Vocabulary.parse("").is_empty)
+
+    def test_entry_count_is_bounded(self):
+        vocabulary = Vocabulary.parse("\n".join(f"mot{i}" for i in range(1, 401)))
+        self.assertEqual(len(vocabulary.hotwords), MAX_ENTRIES)
+
+    def test_store_keeps_text_as_typed_and_survives_missing_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sub" / "vocabulary.txt"
+            store = VocabularyStore(path)
+            self.assertEqual(store.read(), "")
+            self.assertTrue(store.load().is_empty)
+            store.write("Parakeet\npara kit => Parakeet\n")
+            self.assertEqual(store.read(), "Parakeet\npara kit => Parakeet\n")
+            self.assertEqual(stat.S_IMODE(os.stat(path.parent).st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+            self.assertEqual(store.load().hotwords, ("Parakeet",))
+            self.assertIn("2 remplacement(s)", vocabulary_summary(Vocabulary.parse("a => b\nc => d"), saved=True))
 
 
 if __name__ == "__main__":

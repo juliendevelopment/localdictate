@@ -24,6 +24,7 @@ from .models import ModelStore  # noqa: E402
 from .paths import APP_ID, data_dir  # noqa: E402
 from .portals import GlobalShortcuts, PasteSession, Portal  # noqa: E402
 from .settings import load_settings, save_settings  # noqa: E402
+from .vocabulary import VocabularyStore  # noqa: E402
 
 SHORTCUT_TOGGLE = "toggle"
 SHORTCUT_CANCEL = "cancel"
@@ -99,7 +100,9 @@ class Application(Adw.Application):
         self.controller = Controller(
             self.settings, history, store,
             capture_factory=lambda on_block, on_error: Capture(on_block, on_error),
-            engine_loader=Recognizer, paster=Paster(self.paste_session), notify=self.notify, media=media)
+            engine_loader=Recognizer, paster=Paster(self.paste_session),
+            vocabulary_store=VocabularyStore(root / "vocabulary.txt"),
+            notify=self.notify, media=media)
         for name, callback in (("toggle", lambda *a: self.controller.toggle()),
                                ("cancel", lambda *a: self.controller.cancel()),
                                ("show", lambda *a: self.show_window()),

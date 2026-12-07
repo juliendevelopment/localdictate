@@ -1,11 +1,15 @@
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 from localdictate.controller import Controller, State
 from localdictate.history import History
 from localdictate.settings import Settings
+from localdictate.vocabulary import VocabularyStore
 from tests.fakes import CountingEngine, FakeCapture, FakePaster, Loop
 
 
@@ -220,6 +224,80 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual((controller.snapshot.text, controller.snapshot.partial), ("", ""))
         self.assertEqual(controller.live_level, 0.0)
         self.assertTrue(any(state == State.RECORDING and "mot1" in text for state, text, _ in seen_texts))
+
+    def test_vocabulary_replacements_apply_to_dictation_live_subtitles_and_retranscribe(self):
+        seen_texts = []
+        store = VocabularyStore(Path(self.directory.name) / "vocabulary.txt")
+        controller = Controller(
+            Settings(stop_delay_ms=0, show_subtitles=True), self.history, ReadyStore(True),
+            capture_factory=lambda on_block, on_error: FakeCapture(on_block, on_error),
+            engine_loader=lambda files: CountingEngine(), paster=self.paster,
+            vocabulary_store=store,
+            notify=lambda title, body: self.notifications.append(title),
+            dispatch=self.loop.dispatch, timer=self.loop.timer, save=lambda settings: None, media=self.media)
+        controller.startup()
+        controller.listeners.append(lambda snap: seen_texts.append((snap.state, snap.text, snap.partial)))
+        self.assertTrue(self.loop.pump(lambda: controller.snapshot.state == State.READY))
+
+        raw = "Parakeet\nmot1 => Premier\nmot10 => Dernier\nmot11 => Onze"
+        message = controller.save_vocabulary(raw)
+        self.assertEqual(store.read(), raw)
+        self.assertIn("3 remplacement(s)", message)
+        self.assertIn("1 ligne(s) sans « => » : sans effet.", message)
+        self.assertEqual(controller.snapshot.message, message)
+
+        controller.toggle()
+        controller._session["capture"].thread.join(5)
+        self.assertTrue(self.loop.pump(lambda: "Dernier" in controller.snapshot.text))
+        self.assertTrue(any(state == State.RECORDING and "Premier" in text for state, text, _ in seen_texts))
+
+        controller.toggle()
+        self.assertTrue(self.loop.pump(lambda: controller.snapshot.state == State.READY))
+        expected = "Premier mot2 mot3 mot4 mot5 mot6 mot7 mot8 mot9 Dernier"
+        self.assertEqual(self.paster.calls, [(expected, True, "ctrl-v")])
+        [entry] = self.history.entries()
+        self.assertEqual(entry.text(), expected)
+
+        results = []
+        self.assertTrue(controller.retranscribe(entry.id, results.append))
+        self.assertTrue(self.loop.pump(lambda: results))
+        self.assertEqual(results, [None])
+        self.assertEqual(self.history.get(entry.id).text(),
+                         "Onze mot12 mot13 mot14 mot15 mot16 mot17 mot18 mot19 mot20")
+
+    def test_vocabulary_applies_to_live_unsegmented_partial_subtitle(self):
+        class PartialCapture:
+            def __init__(self, on_block, on_error):
+                self.on_block = on_block
+                self.stopped = threading.Event()
+                self.device_found = True
+
+            def start(self, device):
+                self.on_block(np.full(800, 0.1, dtype=np.float32), time.monotonic())
+
+            def stop(self):
+                self.stopped.set()
+
+        class StaticEngine(CountingEngine):
+            def recognize(self, samples):
+                return "para kit"
+
+        controller = Controller(
+            Settings(stop_delay_ms=0, show_subtitles=True), self.history, ReadyStore(True),
+            capture_factory=lambda on_block, on_error: PartialCapture(on_block, on_error),
+            engine_loader=lambda files: StaticEngine(), paster=self.paster,
+            vocabulary_store=VocabularyStore(Path(self.directory.name) / "vocabulary.txt"),
+            notify=lambda title, body: self.notifications.append(title),
+            dispatch=self.loop.dispatch, timer=self.loop.timer, save=lambda settings: None, media=self.media)
+        controller.startup()
+        self.assertTrue(self.loop.pump(lambda: controller.snapshot.state == State.READY))
+        controller.save_vocabulary("para kit => Parakeet")
+
+        controller.toggle()
+        self.assertTrue(self.loop.pump(lambda: controller.snapshot.partial == "Parakeet"))
+        controller.toggle()
+        self.assertTrue(self.loop.pump(lambda: controller.snapshot.state == State.READY))
+        self.assertEqual(self.paster.calls, [("Parakeet", True, "ctrl-v")])
 
 
 if __name__ == "__main__":

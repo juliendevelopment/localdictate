@@ -18,6 +18,7 @@ from .history import Entry, History
 from .models import Cancelled, ModelStore, Progress, prepare
 from .pipeline import DictationPipeline, Diagnostic, join_texts
 from .settings import Settings, save_settings
+from .vocabulary import Vocabulary, VocabularyStore, vocabulary_summary
 from .wav import read_wav
 
 NO_AUDIO_SECONDS = 5.0
@@ -48,6 +49,7 @@ class Snapshot:
 class Controller:
     def __init__(self, settings: Settings, history: History, store: ModelStore, *,
                  capture_factory: Callable, engine_loader: Callable, paster,
+                 vocabulary_store: VocabularyStore | None = None,
                  notify: Callable[[str, str | None], None] = lambda title, body: None,
                  dispatch: Callable[..., object] | None = None,
                  timer: Callable[[float, Callable[[], bool]], object] | None = None,
@@ -60,6 +62,7 @@ class Controller:
         self.settings = settings
         self.history = history
         self.store = store
+        self.vocabulary_store = vocabulary_store or VocabularyStore(history.root.parent / "vocabulary.txt")
         self.capture_factory = capture_factory
         self.engine_loader = engine_loader
         self.paster = paster
@@ -79,6 +82,30 @@ class Controller:
         self._cancel_prepare: threading.Event | None = None
         self._session: dict | None = None
         self._test_capture = None
+        self.vocabulary_text = ""
+        self.vocabulary = Vocabulary.EMPTY
+        self._load_vocabulary()
+
+    def _load_vocabulary(self) -> None:
+        try:
+            text = self.vocabulary_store.read()
+        except (OSError, UnicodeError):
+            return
+        self.vocabulary_text = text
+        self.vocabulary = Vocabulary.parse(text)
+
+    def save_vocabulary(self, text: str) -> str:
+        try:
+            stored = self.vocabulary_store.write(text)
+        except OSError:
+            message = "Impossible d’enregistrer la liste de mots."
+            self._publish(message=message)
+            return message
+        self.vocabulary_text = stored
+        self.vocabulary = Vocabulary.parse(stored)
+        message = vocabulary_summary(self.vocabulary, saved=True)
+        self._publish(message=message)
+        return message
 
     # State -----------------------------------------------------------------------------------------------------
     def _publish(self, **changes) -> None:
@@ -188,8 +215,9 @@ class Controller:
             pipeline.fail(message)
 
         capture = self.capture_factory(lambda samples, origin: pipeline.feed(samples, origin), on_capture_error)
+        vocabulary = self.vocabulary
         pipeline = DictationPipeline(
-            self._segmenter, self._recognize,
+            self._segmenter, lambda samples: self._recognize(samples, vocabulary),
             chain=InputChain(settings.gain_db, settings.auto_gain, settings.max_auto_gain_db),
             stop_capture=capture.stop, on_text=on_text,
             on_partial=on_partial if settings.show_subtitles else None,
@@ -345,9 +373,11 @@ class Controller:
             raise RuntimeError("model unavailable")
         return self.engine.segmenter(self.settings.vad_threshold)
 
-    def _recognize(self, samples: np.ndarray) -> str:
+    def _recognize(self, samples: np.ndarray, vocabulary: Vocabulary | None = None) -> str:
+        vocab = self.vocabulary if vocabulary is None else vocabulary
         with self.engine_lock:
-            return self.engine.recognize(samples)
+            text = self.engine.recognize(samples)
+        return vocab.apply(text)
 
     # History actions -------------------------------------------------------------------------------------------
     def retranscribe(self, entry_id: str, on_done: Callable[[str | None], None] = lambda error: None) -> bool:
@@ -356,6 +386,7 @@ class Controller:
             return False
         self.busy = True
         settings = self.settings
+        vocabulary = self.vocabulary
         previous = entry.meta.state
         entry.update(state="transcribing")
         self._history_changed()
@@ -370,9 +401,9 @@ class Controller:
                 step = RATE // 10
                 for offset in range(0, samples.size, step):
                     for segment in segmenter.accept(chain.apply(samples[offset:offset + step])):
-                        texts.append(self._recognize(segment).strip())
+                        texts.append(self._recognize(segment, vocabulary).strip())
                 for segment in segmenter.finish():
-                    texts.append(self._recognize(segment).strip())
+                    texts.append(self._recognize(segment, vocabulary).strip())
                 entry.set_text(join_texts(texts))
                 entry.update(state="done" if previous != "cancelled" else "cancelled",
                              duration_ms=samples.size * 1000 // RATE, message="Retranscrit avec les réglages actuels.")

@@ -9,6 +9,7 @@ from .app import autostart_path, set_autostart
 from .controller import Snapshot, State
 from .history import Entry
 from .settings import PASTE_KEYS
+from .vocabulary import MAX_TEXT_CHARS, vocabulary_summary
 
 STATE_LABELS = {"recording": "en cours", "transcribing": "transcription…", "done": "terminée",
                 "cancelled": "annulée", "interrupted": "interrompue", "failed": "incomplète"}
@@ -139,6 +140,40 @@ class MainWindow(Adw.ApplicationWindow):
         self.progress = Gtk.ProgressBar(show_text=True, visible=False, margin_top=6)
         model.add(self.progress)
         page.add(model)
+
+        vocabulary = Adw.PreferencesGroup(
+            title="Mes mots",
+            description="Pour corriger une erreur qui revient toujours, une ligne « entendu => voulu » "
+                        "(exemple : para kit => Parakeet). S’applique à la dictée et à « Retranscrire ». "
+                        "Une ligne avec un mot seul n’a plus d’effet : favoriser des mots faisait perdre des phrases "
+                        "dans les longues dictées. Reste sur cet ordinateur.")
+        editor_row = Adw.PreferencesRow(activatable=False, focusable=False)
+        self.vocabulary_buffer = Gtk.TextBuffer()
+        self.vocabulary_buffer.set_text(self.controller.vocabulary_text)
+        self.vocabulary_view = Gtk.TextView(
+            buffer=self.vocabulary_buffer, wrap_mode=Gtk.WrapMode.WORD_CHAR, monospace=True,
+            accepts_tab=False, top_margin=10, bottom_margin=10, left_margin=12, right_margin=12)
+        scroll = Gtk.ScrolledWindow(
+            child=self.vocabulary_view, min_content_height=110, max_content_height=180,
+            propagate_natural_height=True)
+        overlay = Gtk.Overlay(child=scroll)
+        self.vocabulary_placeholder = Gtk.Label(
+            label="para kit => Parakeet", xalign=0, yalign=0,
+            halign=Gtk.Align.START, valign=Gtk.Align.START,
+            margin_top=10, margin_start=12, can_target=False, css_classes=["dim-label", "monospace"])
+        overlay.add_overlay(self.vocabulary_placeholder)
+        editor_row.set_child(overlay)
+        vocabulary.add(editor_row)
+        self.vocabulary_row = Adw.ActionRow(
+            title="Remplacements", subtitle=vocabulary_summary(self.controller.vocabulary), use_markup=False)
+        self.vocabulary_row.set_subtitle_lines(3)
+        self.vocabulary_save_button = Gtk.Button(label="Enregistrer les mots", valign=Gtk.Align.CENTER, sensitive=False)
+        self.vocabulary_save_button.connect("clicked", self._save_vocabulary)
+        self.vocabulary_row.add_suffix(self.vocabulary_save_button)
+        vocabulary.add(self.vocabulary_row)
+        self._sync_vocabulary_controls(self.controller.vocabulary_text)
+        self.vocabulary_buffer.connect("changed", self._on_vocabulary_changed)
+        page.add(vocabulary)
         return page
 
     def _on_snapshot(self, snapshot: Snapshot) -> None:
@@ -204,6 +239,44 @@ class MainWindow(Adw.ApplicationWindow):
         if self.app.shortcuts is not None:
             self.app.shortcuts.restart(self.app.shortcut_definitions())
         self._toast("Raccourci proposé au bureau ; confirmez-le dans la fenêtre du système si elle s’ouvre.")
+
+    def _read_vocabulary_buffer(self) -> str:
+        start, end = self.vocabulary_buffer.get_bounds()
+        return self.vocabulary_buffer.get_text(start, end, True)
+
+    def _sync_vocabulary_controls(self, text: str) -> None:
+        self.vocabulary_placeholder.set_visible(not text)
+        changed = text != self.controller.vocabulary_text
+        self.vocabulary_save_button.set_sensitive(changed)
+        if changed:
+            self.vocabulary_save_button.add_css_class("suggested-action")
+        else:
+            self.vocabulary_save_button.remove_css_class("suggested-action")
+
+    def _on_vocabulary_changed(self, *_) -> None:
+        text = self._read_vocabulary_buffer()
+        if len(text) > MAX_TEXT_CHARS:
+            # Truncate outside the "changed" signal so GtkTextView does not warn on active iterators.
+            if not getattr(self, "_clamping_vocabulary", False):
+                self._clamping_vocabulary = True
+                GLib.idle_add(self._clamp_vocabulary_buffer)
+            text = text[:MAX_TEXT_CHARS]
+        self._sync_vocabulary_controls(text)
+
+    def _clamp_vocabulary_buffer(self) -> bool:
+        self._clamping_vocabulary = False
+        if self.vocabulary_buffer.get_char_count() > MAX_TEXT_CHARS:
+            start = self.vocabulary_buffer.get_iter_at_offset(MAX_TEXT_CHARS)
+            end = self.vocabulary_buffer.get_end_iter()
+            self.vocabulary_buffer.delete(start, end)
+        return False
+
+    def _save_vocabulary(self, *_) -> None:
+        text = self._read_vocabulary_buffer()
+        message = self.controller.save_vocabulary(text)
+        self.vocabulary_row.set_subtitle(message)
+        self._sync_vocabulary_controls(text)
+        self._toast(message)
 
     # Settings page ---------------------------------------------------------------------------------------------
     def _settings_page(self) -> Gtk.Widget:

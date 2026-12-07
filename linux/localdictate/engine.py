@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from .dsp import RATE, PcmFramer, SegmentPadder, split_lengths
+from .vocabulary import Vocabulary
 
 
 @dataclass(frozen=True)
@@ -37,11 +38,11 @@ class Recognizer:
             tokens=path("tokens.txt"), num_threads=num_threads or _threads(), sample_rate=RATE, feature_dim=128,
             decoding_method="greedy_search", model_type="nemo_transducer", provider="cpu", debug=False)
 
-    def recognize(self, samples: np.ndarray) -> str:
+    def recognize(self, samples: np.ndarray, vocabulary: Vocabulary = Vocabulary.EMPTY) -> str:
         stream = self._recognizer.create_stream()
         stream.accept_waveform(RATE, samples)
         self._recognizer.decode_stream(stream)
-        return stream.result.text
+        return vocabulary.apply(stream.result.text)
 
     def segmenter(self, threshold: float = 0.5) -> "SileroSegmenter":
         return SileroSegmenter(self.files.vad_file, threshold)

@@ -79,6 +79,7 @@ GlobalShortcuts portal / `localdictate --toggle`
 | `pipeline.py` | Threaded port of `DictationPipeline`: 15-minute budget, bounded queues, overload stops the microphone and drains accepted audio, content-free diagnostic line |
 | `capture.py` | GStreamer device list (`DeviceMonitor`, Audio/Source, monitors excluded) and capture; state changes on a worker thread (a missing PipeWire source blocks 30 s) |
 | `history.py`, `wav.py` | Private history with WAV + transcript + metadata; crash recovery |
+| `vocabulary.py` | « Mes mots »: `vocabulary.txt` persistence and whole-word `entendu => voulu` replacements (greedy search kept) |
 | `models.py` | The Parakeet files verified for Android (same SHA-256), downloaded one by one from an immutable Hugging Face revision; Silero from the sherpa-onnx release. HTTPS, resume, strict Content-Range/Length, hash check before install, atomic install, versioned marker |
 | `portals.py`, `paste.py` | Portal clients (Registry, GlobalShortcuts, RemoteDesktop, Clipboard) and delivery with fallbacks |
 | `media.py` | MPRIS pause/resume of other players |
@@ -99,6 +100,7 @@ GlobalShortcuts portal / `localdictate --toggle`
   sensitive. A pause segments and never ends the session; only the shortcut, the 15-minute limit or a
   failure does.
 - No audio for 5 s is reported as a failure, not as silence.
+- **User's words (« Mes mots »)**: `entendu => voulu` lines in the Dictée tab (`vocabulary.txt`) apply whole-word, case-insensitive replacements to each recognized segment (dictation, live subtitles, and « Retranscrire »). Plain word lines are kept as typed, with no effect on decoding since greedy search is kept (see [architecture.md](architecture.md#users-words-v039)).
 
 ### Other players' media
 
@@ -183,7 +185,7 @@ downloaded (uncompressed files). Checked on 13 November 2026 by a real preparati
 
 ## Privacy
 
-Everything lives under `~/.local/share/localdictate` (models, history) and `~/.config/localdictate`
+Everything lives under `~/.local/share/localdictate` (models, history, `vocabulary.txt`) and `~/.config/localdictate`
 (settings), directories 0700, files 0600. No logs of text or audio, no analytics, no network except
 « Préparer ». The diagnostic line holds numbers only and is not persisted. The history keeps the last 50
 dictations by default (1–1000), about 1.9 MB of audio per minute; « Tout effacer » and per-entry deletion
@@ -193,13 +195,15 @@ remove files immediately. Recordings are not encrypted at rest beyond what the u
 
 Host evidence (VPS without a desktop, microphone or speakers), 12 November 2026:
 
-- 62 unit tests (`python -m unittest discover -s tests -t .` from `linux/`): DSP ports (including pre-roll
-  preview peek), WAV and crash repair, history, settings, model download and installation (resume, bad
+- 70 unit tests (`python -m unittest discover -s tests -t .` from `linux/`, 68 running without models + 2 skipped `LOCALDICTATE_TEST_MODELS` checks; updated 7 December 2026): DSP ports (including pre-roll
+  preview peek), WAV and crash repair, history, settings, « Mes mots » (`Vocabulary` parsing, whole-word
+  replacements, `VocabularyStore` atomic private persistence), model download and installation (resume, bad
   responses, changed upstream file), pipeline (order, limit, burst back-pressure, live partial previews,
   overload, failures, concurrent stop), bubble (subtitle word-boundary truncation, waveform animator, X11
   `override_redirect` geometry and state transitions under Xvfb), controller (press/press, live subtitle
-  snapshots, cancel, model loading, microphone failure, recognition failure, watchdog, re-transcription,
-  pruning) with test doubles.
+  snapshots, vocabulary replacements on dictation/subtitles/re-transcription, cancel, model loading,
+  microphone failure, recognition failure, watchdog, re-transcription, pruning) with test doubles.
+- Headless Xvfb GTK 4 / libadwaita check (7 December 2026): `MainWindow` Dictée page « Mes mots » editor, placeholder, save action, `vocabulary.txt` persistence, and live replacement behavior.
 - Real engine (`LOCALDICTATE_TEST_MODELS=…`, the pinned files): French, 1 s pause, English through the real
   pipeline in 0.1 s blocks, both sentences recognized in two segments; soft speech (−26 dB) recognized with
   the automatic gain.
@@ -236,12 +240,14 @@ On the maintainer's Linux desktop, from a clone of `main`:
 6. Check the top bar: is a sharing/remote-control indicator shown permanently after the first paste?
 7. Historique: play a recording, « Retranscrire », delete one entry. Tray menu › « Dossier des dictées »:
    the folder opens with one subfolder per dictation.
-8. Status icon: blue at rest, red while dictating, orange while transcribing; menu entries work. On GNOME,
+8. Dictée › « Mes mots »: add an `entendu => voulu` line, click « Enregistrer les mots », dictate the heard
+   phrase and check that the wanted spelling is pasted and also applied by « Retranscrire ».
+9. Status icon: blue at rest, red while dictating, orange while transcribing; menu entries work. On GNOME,
    with the AppIndicator extension enabled.
-9. Music in Spotify/a browser: paused at the first press, resumed after the second; not restarted if you
-   stopped it yourself during the dictation.
-10. A 5–10 minute dictation with pauses; then start one and quit LocalDictate while recording, reopen: the
-   entry must be in the history with its audio.
+10. Music in Spotify/a browser: paused at the first press, resumed after the second; not restarted if you
+    stopped it yourself during the dictation.
+11. A 5–10 minute dictation with pauses; then start one and quit LocalDictate while recording, reopen: the
+    entry must be in the history with its audio.
 
 ## Not done yet
 
