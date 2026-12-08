@@ -166,8 +166,11 @@ automatically. The clipboard is never read.
 
 ### Shortcut
 
-At startup the app registers its ID with `org.freedesktop.host.portal.Registry` (before GTK's own portal
-calls), creates a GlobalShortcuts session and binds `toggle` (with the preferred trigger) and `cancel`
+At startup the app opens a session-bus connection reserved for the portals and registers its ID with
+`org.freedesktop.host.portal.Registry` as that connection's first portal call. (The portal ties an ID to a
+connection at its first call; GTK reads the settings portal on the shared connection first, so registering
+there failed and GNOME 50 refused the session with « An app id is required » whenever the app was not started
+from its desktop entry, 8 December 2026.) It then creates a GlobalShortcuts session and binds `toggle` (with the preferred trigger) and `cancel`
 (no default). The desktop shows its own dialog to confirm or change the keys; « Modifier… » opens it again
 (`ConfigureShortcuts`, portal version 2) or rebinds with the new preferred trigger. Without the portal
 (GNOME < 48, X11, others) the window explains how to bind `localdictate --toggle` as a custom shortcut.
@@ -195,7 +198,7 @@ remove files immediately. Recordings are not encrypted at rest beyond what the u
 
 Host evidence (VPS without a desktop, microphone or speakers), 12 November 2026:
 
-- 70 unit tests (`python -m unittest discover -s tests -t .` from `linux/`, 68 running without models + 2 skipped `LOCALDICTATE_TEST_MODELS` checks; updated 7 December 2026): DSP ports (including pre-roll
+- 71 unit tests (`python -m unittest discover -s tests -t .` from `linux/`, 69 running without models + 2 skipped `LOCALDICTATE_TEST_MODELS` checks; updated 7 December 2026): DSP ports (including pre-roll
   preview peek), WAV and crash repair, history, settings, « Mes mots » (`Vocabulary` parsing, whole-word
   replacements, `VocabularyStore` atomic private persistence), model download and installation (resume, bad
   responses, changed upstream file), pipeline (order, limit, burst back-pressure, live partial previews,

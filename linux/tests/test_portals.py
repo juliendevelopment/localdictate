@@ -14,6 +14,10 @@ except (ImportError, ValueError):  # pragma: no cover
 
 XML = """
 <node>
+ <interface name="org.freedesktop.host.portal.Registry">
+  <method name="Register"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/></method>
+  <property name="version" type="u" access="read"/>
+ </interface>
  <interface name="org.freedesktop.portal.GlobalShortcuts">
   <method name="CreateSession"><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method>
   <method name="BindShortcuts"><arg type="o" direction="in"/><arg type="a(sa{sv})" direction="in"/>
@@ -42,6 +46,7 @@ class FakePortal:
     def __init__(self, connection):
         self.connection = connection
         self.calls = []
+        self.senders = []
         self.keys = []
         self.received = b""
         self.done = None
@@ -64,7 +69,11 @@ class FakePortal:
     def method(self, connection, sender, path, interface, method, parameters, invocation):
         args = parameters.unpack()
         self.calls.append((interface.rsplit(".", 1)[1], method))
-        if method == "CreateSession":
+        self.senders.append(sender)
+        if method == "Register":
+            self.registered = args[0]
+            invocation.return_value(None)
+        elif method == "CreateSession":
             session = f"/org/freedesktop/portal/desktop/session/x/{args[0]['session_handle_token']}"
             request = self.respond(sender, args[0]["handle_token"], {"session_handle": GLib.Variant("s", session)})
             invocation.return_value(GLib.Variant("(o)", (request,)))
@@ -174,6 +183,27 @@ class PortalTest(unittest.TestCase):
                                 GLib.Variant("(osta{sv})", (self.fake.session, "toggle", 1, {})))
         self.assertTrue(self.spin(lambda: activated))
         self.assertEqual(activated, ["toggle"])
+
+    def test_private_connection_registers_app_id_before_any_portal_call(self):
+        from localdictate.portals import GlobalShortcuts, Portal
+
+        # The shared connection has already talked to the portal (as GTK does at startup).
+        Portal(self.client).version("org.freedesktop.portal.GlobalShortcuts")
+        portal = Portal.open_private("be.arte.LocalDictate", self.bus.get_bus_address())
+        try:
+            self.assertNotEqual(portal.connection.get_unique_name(), self.client.get_unique_name())
+            self.assertIsNone(portal.registration_error)
+            statuses = []
+            GlobalShortcuts(portal, lambda _id: None, lambda m, t: statuses.append(m)).start(
+                [("toggle", "Dicter", "CTRL+ALT+d")])
+            self.assertTrue(self.spin(lambda: statuses))
+            sender = portal.connection.get_unique_name()
+            own_calls = [call for call, who in zip(self.fake.calls, self.fake.senders) if who == sender]
+            self.assertEqual(own_calls[0], ("Registry", "Register"))
+            self.assertEqual(self.fake.registered, "be.arte.LocalDictate")
+            self.assertEqual(statuses[-1], "Raccourci actif.")
+        finally:
+            portal.connection.close_sync(None)
 
     def test_paste_session_clipboard_and_keys(self):
         from localdictate.paste import Paster

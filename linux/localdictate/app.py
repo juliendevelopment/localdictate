@@ -71,12 +71,15 @@ class Application(Adw.Application):
 
     # Lifecycle -------------------------------------------------------------------------------------------------
     def do_startup(self) -> None:
-        # The portal registry must be told our application ID before any portal call on this connection, and GTK
-        # itself reads the settings portal during startup.
+        # The portal registry must be told our application ID before any portal call on the connection, and GTK
+        # has already used the shared session connection for the settings portal: the portals get their own.
         connection = self.get_dbus_connection()
-        self.portal = Portal(connection) if connection is not None else None
-        if self.portal is not None:
-            self.portal.register(APP_ID)
+        self.portal = None
+        if connection is not None:
+            try:
+                self.portal = Portal.open_private(APP_ID)
+            except GLib.Error as error:
+                print(f"LocalDictate: portails indisponibles ({error.message})", file=sys.stderr)
         Adw.Application.do_startup(self)
         self.hold()  # Keep running in the background without a window.
 

@@ -56,6 +56,7 @@ class Portal:
         self.bus_name = bus_name
         self.sender = connection.get_unique_name().lstrip(":").replace(".", "_")
         self._versions: dict[str, int] = {}
+        self.registration_error: str | None = None
 
     @staticmethod
     def token() -> str:
@@ -75,13 +76,32 @@ class Portal:
         except GLib.Error:
             return 0
 
+    @classmethod
+    def open_private(cls, app_id: str, address: str | None = None, bus_name: str = BUS_NAME) -> "Portal":
+        """Opens a session-bus connection used only for the portals and registers ``app_id`` on it first.
+
+        The portal ties an application ID to a connection at its first portal call and refuses ``Register``
+        afterwards. GTK reads the settings portal on the shared session connection before our startup code runs,
+        so registering there fails and GNOME then rejects GlobalShortcuts with "An app id is required" when the
+        app was not started from its desktop entry (terminal, ``localdictate`` command). A private connection
+        guarantees that ``Register`` is its first portal call.
+        """
+        if address is None:
+            address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None)
+        flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+        portal = cls(Gio.DBusConnection.new_for_address_sync(address, flags, None, None), bus_name)
+        portal.register(app_id)
+        return portal
+
     def register(self, app_id: str) -> bool:
         """Must run before any other portal call on this connection; harmless if unsupported."""
         try:
             self.connection.call_sync(self.bus_name, OBJECT_PATH, REGISTRY, "Register",
                                       GLib.Variant("(sa{sv})", (app_id, {})), None, Gio.DBusCallFlags.NONE, 3000, None)
+            self.registration_error = None
             return True
-        except GLib.Error:
+        except GLib.Error as error:
+            self.registration_error = error.message
             return False
 
     def call(self, interface: str, method: str, parameters: GLib.Variant | None,
@@ -182,7 +202,10 @@ class GlobalShortcuts:
 
         def created(code: int, results: dict) -> None:
             if code != 0 or "session_handle" not in results:
-                self.on_status(f"Session de raccourcis impossible : {describe_response(code, results)}.", {})
+                detail = describe_response(code, results)
+                if self.portal.registration_error:
+                    detail += f" (identifiant d’application non enregistré : {self.portal.registration_error})"
+                self.on_status(f"Session de raccourcis impossible : {detail}.", {})
                 return
             self.session = str(results["session_handle"])
             self._bind(shortcuts)
