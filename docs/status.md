@@ -1,6 +1,6 @@
 # LocalDictate status
 
-## Situation on 4 December 2026
+## Situation on 8 December 2026
 
 **Dictation** ships as signed APKs on GitHub releases. Versions 0.1.0 to 0.2.0 were published while the repository was private (kept in a private archive with the original history); the public repository starts with **v0.2.1**, same app as 0.2.0 plus the Apache 2.0 license and English documentation. The app is installed and tested by the maintainer on a Pixel with Google Keep, a messaging app and Gboard.
 
@@ -22,6 +22,8 @@ The **meeting** mode (sequential 2-hour recording, then local transcript to copy
 
 **v0.3.15** is released (4 December 2026, [release notes](releases/v0.3.15.md)): fixes two issues reported on the v0.3.14 phone check — `FloatingControl`'s button row now uses explicit `WRAP_CONTENT` layout parameters so short live subtitles (1–2 words) no longer clip the pill or hide ✓, and the active Android pill stays at its resting screen edge and vertical anchor with subtitles above it rather than moving to bottom-center (bottom-center stays Linux-only). Host-tested only (Robolectric `AT_MOST` layout tests, lint, debug and release APKs). Precise next action: steps 8 and 9 of the phone session.
 
+**v0.3.16** is released (8 December 2026, [release notes](releases/v0.3.16.md)), Linux only (Android unchanged): the GNOME global shortcut (refused with « An app id is required ») and « Mes mots » on Linux. Host-tested only. Precise next action: see the Linux section.
+
 Verified on the phone:
 
 - installation (after pausing Play Protect scanning) and in-place updates with the same key;
@@ -36,9 +38,9 @@ Insertion used to fail because of a design error (requiring a "frozen world" dur
 
 ## Linux version
 
-A Linux desktop port of the dictation lives in `linux/` (Python, GTK 4/libadwaita, GStreamer, sherpa-onnx 2.0.1, same pinned models): global shortcut (press to start, press to stop and paste), bottom-center animated dictation bubble with live progressive subtitles above it (non-focusable click-through overlay via `gtk4-layer-shell` or Xwayland/X11 `override_redirect`), « Mes mots » (`entendu => voulu` whole-word replacements applied to dictation, live subtitles, and « Retranscrire »), adjustable microphone (device, gain, automatic gain, speech detection threshold, level test), clipboard + Ctrl+V through the XDG portals, private history keeping each recording. Maintainer decisions, architecture and evidence: [linux.md](linux.md). **Host-tested only** (updated 7 December 2026): 71 unit tests (69 without models + 2 real-engine tests skipped unless `LOCALDICTATE_TEST_MODELS` is set), headless Mutter (Wayland + Xwayland) and Xvfb bubble/subtitle/window checks, the real engine on FR/EN WAVs, the portal clients against a fake portal, the app under GTK Broadway. Not yet run on a real desktop.
+A Linux desktop port of the dictation lives in `linux/` (Python, GTK 4/libadwaita, GStreamer, sherpa-onnx 2.0.1, same pinned models): global shortcut (press to start, press to stop and paste), bottom-center animated dictation bubble with live progressive subtitles above it (non-focusable click-through overlay via `gtk4-layer-shell` or Xwayland/X11 `override_redirect`), « Mes mots » (`entendu => voulu` whole-word replacements applied to dictation, live subtitles, and « Retranscrire »), adjustable microphone (device, gain, automatic gain, speech detection threshold, level test), clipboard + Ctrl+V through the XDG portals, private history keeping each recording. Maintainer decisions, architecture and evidence: [linux.md](linux.md). **Host-tested only** (updated 7 December 2026): 71 unit tests (69 without models + 2 real-engine tests skipped unless `LOCALDICTATE_TEST_MODELS` is set), headless Mutter (Wayland + Xwayland) and Xvfb bubble/subtitle/window checks, the real engine on FR/EN WAVs, the portal clients against a fake portal, the app under GTK Broadway. Maintainer report (8 December 2026): on KDE Plasma (Wayland) dictation, shortcut, bubble with subtitles and paste work; on GNOME Shell 50.5 (Wayland) the bubble and paste work, the global shortcut was refused (« An app id is required »), fixed in v0.3.16 but not yet confirmed.
 
-**Precise next action (Linux):** the [desktop test plan](linux.md#desktop-test-plan-next-action) on the maintainer's machine, reporting the desktop (GNOME/KDE, Wayland/X11), the shortcut line and the « Dernière dictée » diagnostic. Then: meeting mode, packaging.
+**Precise next action (Linux):** on GNOME, after `git pull` and `./install.sh`, restart LocalDictate: the line « Démarrer / arrêter » must read « Raccourci actif » with the key stored by GNOME (`Super+D`), and pressing it must start and stop a dictation. If not, report that line. Then the rest of the [desktop test plan](linux.md#desktop-test-plan-next-action), meeting mode, packaging.
 
 ## Next phone session
 
@@ -113,6 +115,7 @@ Procedure: [ci.md](ci.md#releases). Never move a tag whose release exists. Versi
 | 0.3.13 | Dictation: red pill and countdown during the last minute; automatic stop at 15:00 announced, text inserted or copied as with ✓. Host-tested only |
 | 0.3.14 | Dictation: active pill centered at the bottom above the keyboard with live progressive subtitles above it; greedy search restored so long segments keep their final sentence (`entendu => voulu` replacements kept). Host-tested only |
 | 0.3.15 | Dictation: short live subtitles no longer clip the pill or hide ✓; active pill stays at its resting screen edge and vertical anchor on Android (bottom-center stays Linux-only). Host-tested only |
+| 0.3.16 | Linux only: GNOME global shortcut registration fixed (own portal connection), « Mes mots » on Linux. Android unchanged. Host-tested only |
 
 ## Agreed scope
 
