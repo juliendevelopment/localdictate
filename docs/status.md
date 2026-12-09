@@ -126,7 +126,7 @@ Procedure: [ci.md](ci.md#releases). Never move a tag whose release exists. Versi
 
 Linux desktop (12 November 2026): same engine and principles, a configurable global shortcut instead of the bubble (press to start, press to stop and paste), recordings kept in the history, adjustable microphone, paste through clipboard + Ctrl+V (a selection in the target is replaced). Dictation first; meeting mode later. See [linux.md](linux.md).
 
-See the [scope](mvp.md), [architecture](architecture.md), [insertion](insertion.md), [CI](ci.md) and [phone test plan](acceptation-pixel.md).
+See the [scope](mvp.md), [architecture](architecture.md), [insertion](insertion.md), [CI](ci.md), [phone test plan](acceptation-pixel.md) and [future development](future.md) (not started; candidate recognizer Cohere Transcribe 2 Nano, blocked until a sherpa-onnx export exists).
 
 ## Branches
 

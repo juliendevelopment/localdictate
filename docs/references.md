@@ -15,6 +15,7 @@ Primary references used for the implementation; being listed here does not mean 
 
 ## Dictation
 
+- Candidate, not integrated: [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), Apache 2.0; see [future.md](future.md).
 - [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3): FR/EN, automatic language detection, punctuation and capitalization, CC BY 4.0. Not a phone measurement.
 - [sherpa-onnx 2.0.1](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.1) and the [pinned source commit](https://github.com/k2-fsa/sherpa-onnx/tree/af2d8d81dbfa61c4cea4c568da78f3982edca005): real AAR verified by size/SHA, classes and API compared with `javap`. Sizes and digests in [licences.md](licences.md) and the Kotlin catalog.
 - [Microphone FGS restrictions](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start): the service is started from a RESUMED activity, never from the overlay in the background.
