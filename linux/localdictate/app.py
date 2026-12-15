@@ -21,28 +21,13 @@ from gi.repository import Adw, Gio, GLib  # noqa: E402
 from . import __version__  # noqa: E402
 from .history import History  # noqa: E402
 from .models import ModelStore  # noqa: E402
-from .paths import APP_ID, data_dir  # noqa: E402
+from .paths import APP_ID, autostart_path, data_dir, set_autostart  # noqa: E402
 from .portals import GlobalShortcuts, PasteSession, Portal  # noqa: E402
 from .settings import load_settings, save_settings  # noqa: E402
 from .vocabulary import VocabularyStore  # noqa: E402
 
 SHORTCUT_TOGGLE = "toggle"
 SHORTCUT_CANCEL = "cancel"
-
-
-def autostart_path() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "autostart" / f"{APP_ID}.desktop"
-
-
-def set_autostart(enabled: bool) -> None:
-    path = autostart_path()
-    if enabled:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("[Desktop Entry]\nType=Application\nName=LocalDictate\nExec=localdictate --background\n"
-                        f"Icon={APP_ID}\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n", encoding="utf-8")
-    else:
-        path.unlink(missing_ok=True)
 
 
 class Application(Adw.Application):
@@ -82,6 +67,11 @@ class Application(Adw.Application):
                 print(f"LocalDictate: portails indisponibles ({error.message})", file=sys.stderr)
         Adw.Application.do_startup(self)
         self.hold()  # Keep running in the background without a window.
+        if autostart_path().exists():
+            try:
+                set_autostart(True)
+            except OSError:
+                pass
 
         from .capture import Capture
         from .controller import Controller
@@ -156,10 +146,10 @@ class Application(Adw.Application):
         from .controller import State
 
         state = snapshot.state
-        if state == State.RECORDING:
-            kind, detail = "listening", f"{snapshot.seconds // 60}:{snapshot.seconds % 60:02d}"
-        elif state == State.PROCESSING:
+        if state == State.PROCESSING or (state == State.RECORDING and getattr(snapshot, "stopping", False)):
             kind, detail = "processing", ""
+        elif state == State.RECORDING:
+            kind, detail = "listening", f"{snapshot.seconds // 60}:{snapshot.seconds % 60:02d}"
         elif state in (State.READY,):
             kind, detail = "idle", "prêt"
         elif state in (State.LOADING, State.PREPARING):

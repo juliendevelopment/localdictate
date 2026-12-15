@@ -10,6 +10,8 @@ import numpy as np
 from .dsp import RATE, PcmFramer, SegmentPadder, split_lengths
 from .vocabulary import Vocabulary
 
+PREVIEW_MAX_SAMPLES = 5 * RATE
+
 
 @dataclass(frozen=True)
 class ModelFiles:
@@ -66,6 +68,7 @@ class SileroSegmenter:
         self._vad = sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=60)
         self._framer = PcmFramer(512)
         self._padder = SegmentPadder()
+        self.last_preview_clipped = False
 
     def accept(self, samples: np.ndarray) -> list[np.ndarray]:
         result: list[np.ndarray] = []
@@ -80,7 +83,7 @@ class SileroSegmenter:
         self._drain(result)
         return result
 
-    def preview(self, min_samples: int = RATE // 3, max_samples: int = 15 * RATE) -> np.ndarray | None:
+    def preview(self, min_samples: int = RATE // 3, max_samples: int = PREVIEW_MAX_SAMPLES) -> np.ndarray | None:
         """Returns the current unsegmented speech from the VAD, or None during silence."""
         if not self._vad.is_speech_detected():
             return None
@@ -89,6 +92,14 @@ class SileroSegmenter:
         count = max(0, min(start + len(speech.samples), self._framer.sample_count) - start)
         if count < min_samples:
             return None
+        end = min(start + count, self._padder.written)
+        full_begin = max(
+            start - self._padder.before,
+            self._padder.emitted_end,
+            self._padder.written - self._padder.ring.size,
+            0,
+        )
+        self.last_preview_clipped = (end - full_begin) > max_samples
         return self._padder.peek(start, count, max_samples)
 
     def _feed(self, frame: np.ndarray, result: list[np.ndarray]) -> None:

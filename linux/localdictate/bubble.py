@@ -54,6 +54,12 @@ def split_subtitle(confirmed: str, partial: str, max_chars: int = SUBTITLE_MAX_C
         truncated, vis_confirmed = tail_words(confirmed_clean, max_chars)
         return truncated, vis_confirmed, ""
     if not confirmed_clean:
+        if partial_clean.startswith("… ") or partial_clean == "…":
+            body = partial_clean[1:].lstrip()
+            if not body:
+                return False, "", ""
+            _, vis_partial = tail_words(body, max_chars)
+            return True, "", vis_partial
         truncated, vis_partial = tail_words(partial_clean, max_chars)
         return truncated, "", vis_partial
     if len(partial_clean) >= max_chars:
@@ -520,7 +526,8 @@ class DictationBubble:
             self.hide()
             return
 
-        new_mode = "recording" if state == State.RECORDING else "processing"
+        processing = state == State.PROCESSING or snapshot.stopping
+        new_mode = "processing" if processing else "recording"
         if new_mode != self._mode:
             if self._mode == "idle":
                 self._animator.reset()
@@ -530,7 +537,7 @@ class DictationBubble:
             else:
                 self.dot.remove_css_class("ld-dot-processing")
 
-        warning = state == State.RECORDING and snapshot.seconds >= WARN_AT_SECONDS
+        warning = state == State.RECORDING and not snapshot.stopping and snapshot.seconds >= WARN_AT_SECONDS
         if warning != self._warned:
             self._warned = warning
             if warning:
@@ -538,7 +545,7 @@ class DictationBubble:
             else:
                 self.pill.remove_css_class("ld-pill-warning")
 
-        if state == State.PROCESSING:
+        if processing:
             self.timer.set_text("…")
         elif warning:
             rem = max(0, LIMIT_SECONDS - snapshot.seconds)

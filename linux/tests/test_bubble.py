@@ -15,6 +15,8 @@ class SubtitleFormatTest(unittest.TestCase):
         self.assertEqual(split_subtitle("  Bonjour   tout le monde ", ""), (False, "Bonjour tout le monde", ""))
         self.assertEqual(split_subtitle("", " en cours "), (False, "", "en cours"))
         self.assertEqual(split_subtitle("Bonjour.", "comment ça va"), (False, "Bonjour.", "comment ça va"))
+        self.assertEqual(split_subtitle("", "… suite de la phrase"), (True, "", "suite de la phrase"))
+        self.assertEqual(split_subtitle("", "…"), (False, "", ""))
 
     def test_long_subtitle_keeps_tail_on_word_boundary(self):
         truncated, tail = tail_words("un deux trois quatre cinq six sept", 16)
@@ -90,10 +92,18 @@ assert wa.override_redirect == 1, wa.override_redirect
 assert wa.x == (1920 - {WINDOW_WIDTH}) // 2, wa.x
 assert wa.y == 1080 - {WINDOW_HEIGHT} - {BOTTOM_MARGIN}, wa.y
 
+bubble.update(Snapshot(state=State.RECORDING, seconds=5, stopping=True))
+for _ in range(10):
+    ctx.iteration(False)
+    time.sleep(0.005)
+assert bubble.dot.has_css_class("ld-dot-processing")
+assert "…" == bubble.timer.get_text(), bubble.timer.get_text()
+
 bubble.update(Snapshot(state=State.RECORDING, seconds=14 * 60 + 10, text="presque fini"))
 for _ in range(10):
     ctx.iteration(False)
     time.sleep(0.005)
+assert not bubble.dot.has_css_class("ld-dot-processing")
 assert bubble.pill.has_css_class("ld-pill-warning")
 assert "−0:50" == bubble.timer.get_text(), bubble.timer.get_text()
 

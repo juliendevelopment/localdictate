@@ -59,21 +59,28 @@ program and keeps the data (`--all` deletes everything).
    starts it hidden at login, with the model already in memory.
 
 Command line: `localdictate` (window), `--toggle`, `--cancel`, `--background`, `--quit`, `--version`. The
-first instance owns everything; later invocations are forwarded to it (GApplication).
+first instance owns everything; later invocations of `--toggle`, `--cancel`, and `--quit` are forwarded
+directly to `org.gtk.Actions` over D-Bus without importing GTK or NumPy, falling back to full startup if no
+instance is running. `~/.local/share/applications/be.arte.LocalDictate.desktop` and the optional
+`~/.config/autostart/be.arte.LocalDictate.desktop` use the absolute path to `localdictate` so
+`systemd-xdg-autostart-generator` starts the app at session login.
 
 ## Architecture
 
 ```
-GlobalShortcuts portal / `localdictate --toggle`
+GlobalShortcuts portal / `localdictate --toggle` (fast D-Bus forwarding when running)
   → Controller (main loop) → Capture (GStreamer → S16LE 16 kHz mono, own thread)
   → DictationPipeline: WAV writer (raw) → InputChain (gain) → PCM queue (≤ 60 s)
-  → SileroSegmenter (sherpa VAD, padding, splitting) → segment queue (8) → Recognizer (Parakeet)
+  → SileroSegmenter (sherpa VAD, padding, splitting) → segment queue (8) → Recognizer (`ld-recognizer`)
+                                                       ↘ trailing 5 s preview → `ld-preview` (yields to `ld-recognizer`)
   → history entry (transcript rewritten atomically per segment)
   → Paster: RemoteDesktop + Clipboard portals (clipboard, then Ctrl+V)
 ```
 
 | Module | Role |
 |---|---|
+| `__main__.py` | Fast D-Bus `org.gtk.Actions` CLI forwarding (`--toggle`, `--cancel`, `--quit`) with cold-start fallback |
+| `paths.py` | Private `0700`/`0600` directories, absolute launcher lookup and quoted desktop/autostart entries |
 | `dsp.py` | `VoiceGain`, `SegmentPadder`, `split_lengths`, `PcmFramer` ported from Android; manual gain |
 | `engine.py` | sherpa-onnx 2.0.1 Python binding: Parakeet TDT 0.6B v3 int8 (`nemo_transducer`, greedy) and Silero (threshold from the settings, 0.4 s silence, 0.25 s min speech, 20 s max) |
 | `pipeline.py` | Threaded port of `DictationPipeline`: 15-minute budget, bounded queues, overload stops the microphone and drains accepted audio, content-free diagnostic line |
@@ -112,10 +119,11 @@ once. Players without MPRIS keep playing. Switch: Réglages › Pendant la dict�
 
 ### Stop delay
 
-After the stop press the microphone stays open for `stop_delay_ms` (default 500, 0–2000; Réglages › Pendant
-la dictée, in seconds) so the last words spoken just before the press are kept; the state stays « recording »
-with the message « Fin de la phrase… ». Cancel, the length limit and a second press during the delay stop at
-once. Media resumes only when the microphone closes. Host-tested only.
+After the stop press, live previews halt immediately (`stop_previews()`) and `Snapshot.stopping` switches the
+bubble and status icon to the orange processing state (« … ») right away while the microphone stays open for
+`stop_delay_ms` (default 500, 0–2000; Réglages › Pendant la dictée, in seconds) with the message « Fin de la
+phrase… » so the last words spoken just before the press are kept. Cancel, the length limit and a second press
+during the delay stop at once. Media resumes only when the microphone closes. Host-tested only.
 
 ### On-screen bubble and live subtitles
 
@@ -123,8 +131,10 @@ While dictating (`RECORDING`) or finishing (`PROCESSING`), `bubble.py` shows a c
 center of the monitor containing the pointer (live 13-bar waveform, elapsed time, red countdown during the
 last minute from 14:00 to 15:00) and, above it, a subtitle card showing the trailing confirmed words in white
 plus the current unsegmented utterance in soft grey (`SileroSegmenter.preview()` on `SegmentPadder.peek()`,
-decoded opportunistically on `ld-recognizer` when no finalized VAD segment is waiting, so final segmentation
-and the diagnostic line are untouched).
+bounded to the trailing 5 s `PREVIEW_MAX_SAMPLES` and dropping a clipped leading word with `…`, decoded
+opportunistically on a dedicated `ld-preview` thread that acquires `engine_lock` non-blockingly and yields
+whenever finalized decoding or `stop_previews()` is active, so final segmentation, stop responsiveness, and
+the diagnostic line are untouched).
 
 Focus and click-through:
 - On Wayland compositors supporting `zwlr_layer_shell_v1` (KDE Plasma, Sway, Hyprland…) when `gtk4-layer-shell`
@@ -198,14 +208,15 @@ remove files immediately. Recordings are not encrypted at rest beyond what the u
 
 Host evidence (VPS without a desktop, microphone or speakers), 12 November 2026:
 
-- 71 unit tests (`python -m unittest discover -s tests -t .` from `linux/`, 69 running without models + 2 skipped `LOCALDICTATE_TEST_MODELS` checks; updated 7 December 2026): DSP ports (including pre-roll
-  preview peek), WAV and crash repair, history, settings, « Mes mots » (`Vocabulary` parsing, whole-word
+- 79 unit tests (`python -m unittest discover -s tests -t .` from `linux/`, 77 running without models + 2 skipped `LOCALDICTATE_TEST_MODELS` checks; updated 15 December 2026): DSP ports (including pre-roll
+  preview peek), WAV and crash repair, history, settings, desktop/autostart entry quoting and migration, « Mes mots » (`Vocabulary` parsing, whole-word
   replacements, `VocabularyStore` atomic private persistence), model download and installation (resume, bad
-  responses, changed upstream file), pipeline (order, limit, burst back-pressure, live partial previews,
-  overload, failures, concurrent stop), bubble (subtitle word-boundary truncation, waveform animator, X11
-  `override_redirect` geometry and state transitions under Xvfb), controller (press/press, live subtitle
-  snapshots, vocabulary replacements on dictation/subtitles/re-transcription, cancel, model loading,
+  responses, changed upstream file), pipeline (order, limit, burst back-pressure, separate `ld-preview` worker, `stop_previews()` cutoff, clipped preview prefixing, preemption,
+  overload, failures, concurrent stop), bubble (subtitle word-boundary truncation, single-ellipsis formatting, waveform animator, X11
+  `override_redirect` geometry, immediate `stopping` orange state and transitions under Xvfb), portals and fast CLI `org.gtk.Actions` forwarding, controller (press/press, live subtitle
+  snapshots, vocabulary replacements on dictation/subtitles/re-transcription, immediate `stopping` state during stop delay, `engine_lock` preemption, cancel, model loading,
   microphone failure, recognition failure, watchdog, re-transcription, pruning) with test doubles.
+- Headless Xvfb + `dbus-run-session` check against a real `Adw.Application` (15 December 2026): `localdictate --toggle` forwarded in ~114–132 ms without importing GTK or NumPy, pre-existing relative-`Exec` autostart entry migrated at startup, generated `.desktop` files accepted by `desktop-file-validate` and `systemd-xdg-autostart-generator`.
 - Headless Xvfb GTK 4 / libadwaita check (7 December 2026): `MainWindow` Dictée page « Mes mots » editor, placeholder, save action, `vocabulary.txt` persistence, and live replacement behavior.
 - Real engine (`LOCALDICTATE_TEST_MODELS=…`, the pinned files): French, 1 s pause, English through the real
   pipeline in 0.1 s blocks, both sentences recognized in two segments; soft speech (−26 dB) recognized with

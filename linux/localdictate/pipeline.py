@@ -82,6 +82,7 @@ class DictationPipeline:
         segmenter: Callable[[], Segmenter],
         recognize: Callable[[np.ndarray], str],
         *,
+        recognize_preview: Callable[[np.ndarray], str | None] | None = None,
         chain: InputChain,
         stop_capture: Callable[[], None],
         on_text: Callable[[str], None],
@@ -97,6 +98,7 @@ class DictationPipeline:
     ):
         self._segmenter = segmenter
         self._recognize = recognize
+        self._recognize_preview = recognize_preview or recognize
         self.chain = chain
         self._stop_capture = stop_capture
         self._on_text = on_text
@@ -121,8 +123,10 @@ class DictationPipeline:
         self._capture_stopped = False
         self._pcm: queue.Queue = queue.Queue()
         self._segments: queue.Queue = queue.Queue(segment_capacity)
-        self._wake = threading.Event()
-        self._preview: tuple[int, np.ndarray] | None = None
+        self._preview_wake = threading.Event()
+        self._preview: tuple[int, np.ndarray, bool] | None = None
+        self._preview_busy = False
+        self._previews_stopped = False
         self._preview_epoch = 0
         self._next_preview = 0.0
         self._abort = threading.Event()
@@ -130,21 +134,39 @@ class DictationPipeline:
             threading.Thread(target=self._segment_loop, name="ld-segmenter", daemon=True),
             threading.Thread(target=self._recognize_loop, name="ld-recognizer", daemon=True),
         ]
+        self._preview_thread = (
+            threading.Thread(target=self._preview_loop, name="ld-preview", daemon=True)
+            if self._on_partial is not None
+            else None
+        )
 
     # Lifecycle -------------------------------------------------------------------------------------------------
     def start(self) -> None:
         for thread in self._threads:
             thread.start()
+        if self._preview_thread is not None:
+            self._preview_thread.start()
 
     @property
     def exhausted(self) -> bool:
         return self.captured >= self.max_samples
+
+    def should_skip_preview(self) -> bool:
+        return self._previews_stopped or self._capture_stopped or self._abort.is_set() or not self._segments.empty()
+
+    def stop_previews(self) -> None:
+        with self._lock:
+            self._previews_stopped = True
+            self._preview_epoch += 1
+            self._preview = None
+        self._preview_wake.set()
 
     def fail(self, message: str) -> None:
         with self._lock:
             first = self.failure is None
             if first:
                 self.failure = message
+        self.stop_previews()
         self.stop_capture()
         if first:
             self._on_error(message)
@@ -154,8 +176,7 @@ class DictationPipeline:
             if self._capture_stopped:
                 return
             self._capture_stopped = True
-            self._preview = None
-        self._wake.set()
+        self.stop_previews()
         try:
             self._stop_capture()
         finally:
@@ -221,7 +242,6 @@ class DictationPipeline:
             while not self._abort.is_set():
                 try:
                     self._segments.put(item, timeout=0.2)
-                    self._wake.set()
                     break
                 except queue.Full:
                     continue
@@ -244,18 +264,28 @@ class DictationPipeline:
                         self._preview_epoch += 1
                         self._preview = None
                     self._send(segments)
-                elif preview_fn is not None and not self._capture_stopped and self._segments.empty():
+                elif preview_fn is not None and not self.should_skip_preview():
                     now = time.monotonic()
                     with self._lock:
-                        due = now >= self._next_preview and self._preview is None
+                        due = (
+                            now >= self._next_preview
+                            and self._preview is None
+                            and not self._preview_busy
+                            and not self._previews_stopped
+                        )
                         epoch = self._preview_epoch
                     if due:
                         preview = preview_fn()
+                        clipped = bool(getattr(segmenter, "last_preview_clipped", False))
                         if preview is not None and preview.size > 0:
                             with self._lock:
-                                if epoch == self._preview_epoch and not self._capture_stopped:
-                                    self._preview = (epoch, preview)
-                                    self._wake.set()
+                                if (
+                                    epoch == self._preview_epoch
+                                    and not self._previews_stopped
+                                    and not self._capture_stopped
+                                ):
+                                    self._preview = (epoch, preview, clipped)
+                                    self._preview_wake.set()
             if not self._abort.is_set():
                 final = segmenter.finish()
                 if final:
@@ -268,6 +298,7 @@ class DictationPipeline:
             self.fail(f"Segmentation interrompue : une partie du son n’a pas été transcrite ({error.__class__.__name__}).")
             self._drain_pcm()
         finally:
+            self.stop_previews()
             self._put_end()
 
     def _drain_pcm(self) -> None:
@@ -284,7 +315,6 @@ class DictationPipeline:
         while True:
             try:
                 self._segments.put(_END, timeout=0.2)
-                self._wake.set()
                 return
             except queue.Full:
                 if self._abort.is_set():
@@ -296,50 +326,20 @@ class DictationPipeline:
     def _recognize_loop(self) -> None:
         try:
             while True:
-                self._wake.clear()
-                try:
-                    segment = self._segments.get_nowait()
-                except queue.Empty:
-                    segment = None
+                segment = self._segments.get()
                 if segment is _END:
                     return
-                if segment is not None:
-                    if self._abort.is_set():
-                        continue
-                    started = time.monotonic()
-                    text = self._recognize(segment).strip()
-                    if self.diagnostic is not None:
-                        self.diagnostic.decoded(segment.size, time.monotonic() - started)
-                    if text:
-                        self.texts.append(text)
-                        self._on_text(text)
-                    elif self._on_partial is not None:
-                        self._on_partial("")
+                if self._abort.is_set():
                     continue
-
-                preview = None
-                if self._on_partial is not None and not self._capture_stopped and not self._abort.is_set():
-                    with self._lock:
-                        preview, self._preview = self._preview, None
-                if preview is not None:
-                    epoch, samples = preview
-                    started = time.monotonic()
-                    try:
-                        partial = self._recognize(samples).strip()
-                    except MemoryError:
-                        raise
-                    except Exception:  # noqa: BLE001 - best-effort preview; real segments report engine errors
-                        partial = ""
-                    elapsed = time.monotonic() - started
-                    with self._lock:
-                        self._next_preview = time.monotonic() + max(self._preview_interval, elapsed * 2.0)
-                        stale = (epoch != self._preview_epoch or self._capture_stopped
-                                 or self._abort.is_set() or not self._segments.empty())
-                    if not stale:
-                        self._on_partial(partial)
-                    continue
-
-                self._wake.wait(timeout=0.2)
+                started = time.monotonic()
+                text = self._recognize(segment).strip()
+                if self.diagnostic is not None:
+                    self.diagnostic.decoded(segment.size, time.monotonic() - started)
+                if text:
+                    self.texts.append(text)
+                    self._on_text(text)
+                elif self._on_partial is not None and not self._previews_stopped:
+                    self._on_partial("")
         except MemoryError:
             self._abort.set()
             self.fail("Mémoire insuffisante : transcription incomplète, texte déjà reconnu conservé.")
@@ -355,6 +355,53 @@ class DictationPipeline:
                 except queue.Empty:
                     if not self._threads[0].is_alive():
                         break
+
+    def _preview_loop(self) -> None:
+        while True:
+            self._preview_wake.wait()
+            self._preview_wake.clear()
+            while True:
+                with self._lock:
+                    if self._previews_stopped or self._capture_stopped or self._abort.is_set():
+                        self._preview = None
+                        self._preview_busy = False
+                        return
+                    item, self._preview = self._preview, None
+                    if item is None:
+                        break
+                    self._preview_busy = True
+                try:
+                    if self.should_skip_preview():
+                        continue
+                    epoch, samples, clipped = item
+                    started = time.monotonic()
+                    try:
+                        raw_partial = self._recognize_preview(samples)
+                    except MemoryError:
+                        self._abort.set()
+                        self.fail("Mémoire insuffisante : transcription incomplète, texte déjà reconnu conservé.")
+                        return
+                    except Exception:  # noqa: BLE001 - best-effort preview; real segments report engine errors
+                        raw_partial = ""
+                    if raw_partial is None:
+                        with self._lock:
+                            self._next_preview = max(self._next_preview, time.monotonic() + 0.15)
+                        continue
+                    partial = raw_partial.strip()
+                    if clipped and partial:
+                        if " " in partial:
+                            partial = partial.split(" ", 1)[1].strip()
+                        if partial and not partial.startswith("…"):
+                            partial = f"… {partial}"
+                    elapsed = time.monotonic() - started
+                    with self._lock:
+                        self._next_preview = time.monotonic() + max(self._preview_interval, elapsed * 2.0)
+                        stale = epoch != self._preview_epoch or self.should_skip_preview()
+                    if not stale and self._on_partial is not None:
+                        self._on_partial(partial)
+                finally:
+                    with self._lock:
+                        self._preview_busy = False
 
     @property
     def text(self) -> str:

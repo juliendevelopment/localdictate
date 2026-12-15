@@ -299,6 +299,40 @@ class ControllerTest(unittest.TestCase):
         self.assertTrue(self.loop.pump(lambda: controller.snapshot.state == State.READY))
         self.assertEqual(self.paster.calls, [("Parakeet", True, "ctrl-v")])
 
+    def test_stop_press_immediately_marks_stopping_and_halts_previews_during_delay(self):
+        controller = self.controller(settings=Settings(stop_delay_ms=500, show_subtitles=True))
+        self.assertTrue(self.loop.pump(lambda: controller.snapshot.state == State.READY))
+        controller.toggle()
+        session = controller._session
+        session["capture"].thread.join(5)
+        self.assertFalse(controller.snapshot.stopping)
+        controller.toggle()
+        self.assertEqual(controller.snapshot.state, State.RECORDING)
+        self.assertTrue(controller.snapshot.stopping)
+        self.assertTrue(session["pipeline"].should_skip_preview())
+        self.assertFalse(self.loop.timers[-1]())
+        self.assertTrue(self.loop.pump(lambda: controller.snapshot.state == State.READY))
+        self.assertFalse(controller.snapshot.stopping)
+        self.assertEqual(len(self.paster.calls), 1)
+
+    def test_main_recognition_preempts_preview_lock(self):
+        controller = self.controller()
+        self.assertTrue(self.loop.pump(lambda: controller.snapshot.state == State.READY))
+        samples = np.zeros(800, dtype=np.float32)
+
+        with controller.engine_lock:
+            self.assertIsNone(controller._recognize_preview(samples))
+
+        with controller._priority_lock:
+            controller._urgent_decodes = 1
+        try:
+            self.assertIsNone(controller._recognize_preview(samples))
+        finally:
+            with controller._priority_lock:
+                controller._urgent_decodes = 0
+
+        self.assertEqual(controller._recognize_preview(samples), "mot1")
+
 
 if __name__ == "__main__":
     unittest.main()

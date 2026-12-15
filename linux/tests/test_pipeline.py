@@ -146,6 +146,88 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(texts, ["mot2"])
         self.assertIn("1 segment,", pipeline.diagnostic.line())
 
+    def test_preview_runs_on_separate_worker_and_stop_previews_cuts_off_further_previews(self):
+        preview_started = threading.Event()
+        release_preview = threading.Event()
+        preview_calls = []
+        partials = []
+
+        def recognize_preview(samples):
+            preview_calls.append(samples.size)
+            preview_started.set()
+            release_preview.wait(5)
+            return "aperçu"
+
+        pipeline, _stopped, texts, errors = make(
+            segmenter=lambda: ChunkSegmenter(3200),
+            recognize_preview=recognize_preview,
+            on_partial=partials.append,
+            preview_interval=0.0,
+        )
+        try:
+            pipeline.feed(np.full(800, 0.1, dtype=np.float32))
+            self.assertTrue(preview_started.wait(2))
+            pipeline.stop_previews()
+            pipeline.feed(np.full(2400, 0.1, dtype=np.float32))
+            pipeline.feed(np.full(800, 0.1, dtype=np.float32))
+            pipeline.feed(np.full(2400, 0.1, dtype=np.float32))
+            pipeline.stop_capture()
+            self.assertTrue(pipeline.wait(2))
+            self.assertEqual(texts, ["mot1", "mot2"])
+            self.assertEqual(errors, [])
+            self.assertEqual(len(preview_calls), 1)
+            self.assertEqual(partials, [])
+        finally:
+            release_preview.set()
+
+    def test_clipped_preview_drops_partial_boundary_word_and_prefixes_ellipsis(self):
+        class ClippedSegmenter(ChunkSegmenter):
+            last_preview_clipped = True
+
+        partials = []
+        ready = threading.Event()
+
+        def on_partial(text):
+            partials.append(text)
+            ready.set()
+
+        pipeline, _stopped, _texts, errors = make(
+            segmenter=lambda: ClippedSegmenter(3200),
+            recognize_preview=lambda _samples: "syllabe mot deux trois",
+            on_partial=on_partial,
+            preview_interval=0.0,
+        )
+        pipeline.feed(np.full(800, 0.1, dtype=np.float32))
+        self.assertTrue(ready.wait(2))
+        pipeline.stop_capture()
+        self.assertTrue(pipeline.wait(2))
+        self.assertEqual(errors, [])
+        self.assertEqual(partials, ["… mot deux trois"])
+
+    def test_skipped_preview_returns_none_without_emitting_empty_partial(self):
+        partials = []
+        preview_called = threading.Event()
+
+        def recognize_preview(_samples):
+            preview_called.set()
+            return None
+
+        pipeline, _stopped, texts, errors = make(
+            segmenter=lambda: ChunkSegmenter(3200),
+            recognize_preview=recognize_preview,
+            on_partial=partials.append,
+            preview_interval=0.0,
+        )
+        pipeline.feed(np.full(800, 0.1, dtype=np.float32))
+        self.assertTrue(preview_called.wait(2))
+        pipeline.feed(np.full(2400, 0.1, dtype=np.float32))
+        pipeline.stop_capture()
+        self.assertTrue(pipeline.wait(2))
+        self.assertEqual(errors, [])
+        self.assertIsNone(pipeline.failure)
+        self.assertEqual(texts, ["mot1"])
+        self.assertEqual(partials, [])
+
 
 if __name__ == "__main__":
     unittest.main()

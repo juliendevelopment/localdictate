@@ -73,7 +73,21 @@ PYTHONPATH="$app/lib" exec "$app/venv/bin/python" -m localdictate "\$@"
 SH
 chmod 755 "$bin/localdictate"
 
-install -D -m 644 "$here/data/be.arte.LocalDictate.desktop" "$prefix/applications/be.arte.LocalDictate.desktop"
+mkdir -p "$prefix/applications"
+PYTHONPATH="$app/lib" "$app/venv/bin/python" - "$here/data/be.arte.LocalDictate.desktop" "$prefix/applications/be.arte.LocalDictate.desktop" "$bin/localdictate" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+from localdictate.paths import autostart_path, render_desktop_entry, set_autostart
+
+template_path, target_path, executable = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
+template = Path(template_path).read_text(encoding="utf-8")
+target_path.write_text(render_desktop_entry(template, executable), encoding="utf-8")
+os.chmod(target_path, 0o644)
+if autostart_path().exists():
+    set_autostart(True, executable=executable)
+PY
 install -D -m 644 "$here/data/be.arte.LocalDictate.svg" "$prefix/icons/hicolor/scalable/apps/be.arte.LocalDictate.svg"
 for icon in "$here"/data/icons/*.svg; do
   install -D -m 644 "$icon" "$prefix/icons/hicolor/scalable/apps/$(basename "$icon")"

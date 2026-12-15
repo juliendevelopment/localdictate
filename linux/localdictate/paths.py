@@ -2,9 +2,70 @@
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 APP_ID = "be.arte.LocalDictate"
+
+
+def desktop_quote(arg: str) -> str:
+    """Quotes an Exec argument according to the Freedesktop Desktop Entry Specification."""
+    if arg and all(char.isalnum() or char in "/._-+" for char in arg):
+        return arg
+    escaped = arg.replace("\\", "\\\\").replace('"', '\\"').replace("`", "\\`").replace("$", "\\$")
+    return f'"{escaped}"'
+
+
+def localdictate_executable(which=shutil.which, home: Path | None = None) -> str:
+    """Resolves an absolute path to the ``localdictate`` launcher for systemd/XDG autostart."""
+    found = which("localdictate")
+    if found:
+        return os.path.abspath(found)
+    candidate = (home or Path.home()) / ".local" / "bin" / "localdictate"
+    if candidate.is_file() and os.access(candidate, os.X_OK):
+        return str(candidate)
+    return "localdictate"
+
+
+def autostart_path() -> Path:
+    return _xdg("XDG_CONFIG_HOME", ".config") / "autostart" / f"{APP_ID}.desktop"
+
+
+def set_autostart(enabled: bool, executable: str | None = None) -> None:
+    path = autostart_path()
+    if enabled:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        cmd = desktop_quote(executable or localdictate_executable())
+        path.write_text(
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=LocalDictate\n"
+            "Comment=Dictée locale au raccourci clavier, collée au curseur\n"
+            f"Exec={cmd} --background\n"
+            f"Icon={APP_ID}\n"
+            "Terminal=false\n"
+            "StartupNotify=false\n"
+            "X-GNOME-Autostart-enabled=true\n",
+            encoding="utf-8",
+        )
+    else:
+        path.unlink(missing_ok=True)
+
+
+def render_desktop_entry(template: str, executable: str) -> str:
+    """Rewrites relative ``Exec=localdictate...`` lines to an absolute quoted launcher path."""
+    quoted = desktop_quote(executable)
+    lines = []
+    for line in template.splitlines(keepends=True):
+        stripped = line.rstrip("\r\n")
+        ending = line[len(stripped):]
+        if stripped == "Exec=localdictate":
+            lines.append(f"Exec={quoted}{ending}")
+        elif stripped.startswith("Exec=localdictate "):
+            lines.append(f"Exec={quoted}{stripped[len('Exec=localdictate'):]}{ending}")
+        else:
+            lines.append(line)
+    return "".join(lines)
 
 
 def _xdg(variable: str, default: str) -> Path:

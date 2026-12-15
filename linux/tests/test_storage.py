@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 
 from localdictate.history import History
+from localdictate.paths import (autostart_path, desktop_quote, localdictate_executable, render_desktop_entry,
+                                set_autostart)
 from localdictate.settings import Settings, load_settings, save_settings
 from localdictate.vocabulary import MAX_ENTRIES, Replacement, Vocabulary, VocabularyStore, vocabulary_summary
 from localdictate.wav import WavWriter, read_wav, repair_header
@@ -179,6 +181,51 @@ class VocabularyTest(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
             self.assertEqual(store.load().hotwords, ("Parakeet",))
             self.assertIn("2 remplacement(s)", vocabulary_summary(Vocabulary.parse("a => b\nc => d"), saved=True))
+
+
+class PathsDesktopTest(unittest.TestCase):
+    def test_desktop_quote_and_render_desktop_entry(self):
+        self.assertEqual(desktop_quote("/home/user/.local/bin/localdictate"), "/home/user/.local/bin/localdictate")
+        self.assertEqual(desktop_quote('/tmp/my "app"/$bin/localdictate'), r'"/tmp/my \"app\"/\$bin/localdictate"')
+        template = "[Desktop Entry]\nExec=localdictate\n[Desktop Action toggle]\nExec=localdictate --toggle\n"
+        rendered = render_desktop_entry(template, "/home/u/.local/bin/localdictate")
+        self.assertEqual(
+            rendered,
+            "[Desktop Entry]\nExec=/home/u/.local/bin/localdictate\n"
+            "[Desktop Action toggle]\nExec=/home/u/.local/bin/localdictate --toggle\n",
+        )
+
+    def test_localdictate_executable_and_autostart_migration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fake_home = root / "home"
+            launcher = fake_home / ".local" / "bin" / "localdictate"
+            launcher.parent.mkdir(parents=True)
+            launcher.write_text("#!/bin/sh\n", encoding="utf-8")
+            launcher.chmod(0o755)
+
+            self.assertEqual(localdictate_executable(which=lambda _name: None, home=fake_home), str(launcher))
+            self.assertEqual(localdictate_executable(which=lambda _name: None, home=root / "empty"), "localdictate")
+
+            config_home = root / "xdg-config"
+            previous = os.environ.get("XDG_CONFIG_HOME")
+            os.environ["XDG_CONFIG_HOME"] = str(config_home)
+            try:
+                path = autostart_path()
+                self.assertEqual(path, config_home / "autostart" / "be.arte.LocalDictate.desktop")
+                spaced = root / "my bin" / "localdictate"
+                set_autostart(True, executable=str(spaced))
+                content = path.read_text(encoding="utf-8")
+                self.assertIn(f'Exec="{spaced}" --background\n', content)
+                self.assertIn("StartupNotify=false\n", content)
+                self.assertNotIn("NoDisplay=true", content)
+                set_autostart(False)
+                self.assertFalse(path.exists())
+            finally:
+                if previous is None:
+                    os.environ.pop("XDG_CONFIG_HOME", None)
+                else:
+                    os.environ["XDG_CONFIG_HOME"] = previous
 
 
 if __name__ == "__main__":

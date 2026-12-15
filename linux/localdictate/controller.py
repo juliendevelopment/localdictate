@@ -41,6 +41,7 @@ class Snapshot:
     level: float = 0.0
     text: str = ""
     partial: str = ""
+    stopping: bool = False
     message: str | None = None
     diagnostic: str | None = None
     progress: Progress | None = None
@@ -78,6 +79,8 @@ class Controller:
         self.engine = None
         self.engine_ready = threading.Event()
         self.engine_lock = threading.Lock()  # Serializes native decoding (dictation vs re-transcription).
+        self._priority_lock = threading.Lock()
+        self._urgent_decodes = 0
         self.busy = False  # Dictation, re-transcription or preparation.
         self._cancel_prepare: threading.Event | None = None
         self._session: dict | None = None
@@ -218,6 +221,11 @@ class Controller:
         vocabulary = self.vocabulary
         pipeline = DictationPipeline(
             self._segmenter, lambda samples: self._recognize(samples, vocabulary),
+            recognize_preview=(
+                lambda samples: self._recognize_preview(
+                    samples, vocabulary, lambda: "pipeline" in session and session["pipeline"].should_skip_preview()
+                )
+            ) if settings.show_subtitles else None,
             chain=InputChain(settings.gain_db, settings.auto_gain, settings.max_auto_gain_db),
             stop_capture=capture.stop, on_text=on_text,
             on_partial=on_partial if settings.show_subtitles else None,
@@ -238,7 +246,7 @@ class Controller:
         warning = None
         if settings.input_device and not getattr(capture, "device_found", True):
             warning = f"Micro « {settings.input_device_label} » introuvable : micro par défaut utilisé."
-        self._publish(state=State.RECORDING, seconds=0, level=0.0, text="", partial="",
+        self._publish(state=State.RECORDING, seconds=0, level=0.0, text="", partial="", stopping=False,
                       message=warning, diagnostic=None)
         self.notify("Dictée en cours", "Appuyez de nouveau sur le raccourci pour arrêter et coller.")
         self.timer(0.2, lambda: self._tick(session))
@@ -249,7 +257,8 @@ class Controller:
             self._publish(text=confirmed, partial="")
 
     def _on_partial(self, session: dict, count: int, partial: str) -> None:
-        if self._session is session and not session["stopping"] and count == session["segments"]:
+        if (self._session is session and not session["stopping"] and not session.get("tail")
+                and count == session["segments"]):
             self._publish(partial=partial)
 
     def _tick(self, session: dict) -> bool:
@@ -283,12 +292,13 @@ class Controller:
         if session is None or session["stopping"]:
             return
         session["paste"] = paste
+        session["pipeline"].stop_previews()
         delay = self.settings.stop_delay_ms / 1000 if paste and not session["limit"] else 0
         if delay <= 0 or session.get("tail"):
             self._finish_capture(session)
             return
         session["tail"] = True
-        self._publish(message=f"Fin de la phrase : micro encore ouvert {delay:.1f} s…".replace(".", ","))
+        self._publish(stopping=True, message=f"Fin de la phrase : micro encore ouvert {delay:.1f} s…".replace(".", ","))
         self.timer(delay, lambda: self._end_tail(session))
 
     def _end_tail(self, session: dict) -> bool:
@@ -308,7 +318,7 @@ class Controller:
         pipeline.stop_capture()
         entry: Entry = session["entry"]
         entry.update(state="transcribing", duration_ms=pipeline.captured * 1000 // RATE)
-        self._publish(state=State.PROCESSING, level=0.0, seconds=pipeline.captured // RATE)
+        self._publish(state=State.PROCESSING, stopping=False, level=0.0, seconds=pipeline.captured // RATE)
 
         def wait() -> None:
             pipeline.wait()
@@ -344,7 +354,7 @@ class Controller:
         self.history.prune(self.settings.history_limit, keep={entry.id})
         self._history_changed()
         if not text:
-            self._publish(state=ready_state, text="", partial="",
+            self._publish(state=ready_state, text="", partial="", stopping=False,
                           message=message or "Aucune parole reconnue.", diagnostic=diagnostic)
             self.notify("Aucun texte reconnu", message or "Parlez plus près du micro ou augmentez la sensibilité.")
             return
@@ -356,7 +366,7 @@ class Controller:
             final = delivery_message if not message else f"{message} {delivery_message}"
             if not session["paste"]:
                 final = "Dictée annulée : texte gardé dans l’historique" + (" et copié." if insertion == "copied" else ".")
-            self._publish(state=ready_state, text="", partial="", message=final, diagnostic=diagnostic)
+            self._publish(state=ready_state, text="", partial="", stopping=False, message=final, diagnostic=diagnostic)
             self.notify("Dictée terminée" if insertion == "pasted" else "Texte prêt", final)
             self._history_changed()
 
@@ -375,8 +385,36 @@ class Controller:
 
     def _recognize(self, samples: np.ndarray, vocabulary: Vocabulary | None = None) -> str:
         vocab = self.vocabulary if vocabulary is None else vocabulary
-        with self.engine_lock:
+        with self._priority_lock:
+            self._urgent_decodes += 1
+        try:
+            with self.engine_lock:
+                text = self.engine.recognize(samples)
+        finally:
+            with self._priority_lock:
+                self._urgent_decodes -= 1
+        return vocab.apply(text)
+
+    def _recognize_preview(
+        self,
+        samples: np.ndarray,
+        vocabulary: Vocabulary | None = None,
+        should_abort: Callable[[], bool] = lambda: False,
+    ) -> str | None:
+        with self._priority_lock:
+            if self._urgent_decodes > 0:
+                return None
+        if should_abort() or not self.engine_lock.acquire(blocking=False):
+            return None
+        try:
+            with self._priority_lock:
+                urgent = self._urgent_decodes > 0
+            if urgent or should_abort():
+                return None
             text = self.engine.recognize(samples)
+        finally:
+            self.engine_lock.release()
+        vocab = self.vocabulary if vocabulary is None else vocabulary
         return vocab.apply(text)
 
     # History actions -------------------------------------------------------------------------------------------

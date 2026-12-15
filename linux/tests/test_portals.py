@@ -231,6 +231,32 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(results[-1], "copied")
         self.assertEqual(self.fake.calls.count(("RemoteDesktop", "CreateSession")), 1)
 
+    def test_fast_cli_forward_activates_running_gapplication_and_falls_back_when_absent(self):
+        from localdictate.__main__ import forward_running_action
+
+        app_id = "be.arte.LocalDictate.TestFastForward"
+        address = self.bus.get_bus_address()
+        self.assertFalse(forward_running_action(["localdictate", "--toggle"], address=address, app_id=app_id))
+
+        toggled = []
+        app = Gio.Application(application_id=app_id, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        action = Gio.SimpleAction.new("toggle", None)
+        action.connect("activate", lambda *_args: toggled.append("toggle"))
+        app.add_action(action)
+        app.register(None)
+
+        result = []
+        thread = threading.Thread(
+            target=lambda: result.append(forward_running_action(["localdictate", "--toggle"], address=address, app_id=app_id)),
+            daemon=True,
+        )
+        thread.start()
+        self.assertTrue(self.spin(lambda: len(result) == 1 and len(toggled) == 1))
+        thread.join(2)
+        self.assertEqual(result, [True])
+        self.assertEqual(toggled, ["toggle"])
+        self.assertFalse(forward_running_action(["localdictate", "--background"], address=address, app_id=app_id))
+
 
 if __name__ == "__main__":
     unittest.main()
