@@ -1,6 +1,6 @@
 # LocalDictate status
 
-## Situation on 8 December 2026
+## Situation on 15 December 2026
 
 **Dictation** ships as signed APKs on GitHub releases. Versions 0.1.0 to 0.2.0 were published while the repository was private (kept in a private archive with the original history); the public repository starts with **v0.2.1**, same app as 0.2.0 plus the Apache 2.0 license and English documentation. The app is installed and tested by the maintainer on a Pixel with Google Keep, a messaging app and Gboard.
 
@@ -24,6 +24,8 @@ The **meeting** mode (sequential 2-hour recording, then local transcript to copy
 
 **v0.3.16** is released (8 December 2026, [release notes](releases/v0.3.16.md)), Linux only (Android unchanged): the GNOME global shortcut (refused with « An app id is required ») and « Mes mots » on Linux. Host-tested only. Precise next action: see the Linux section.
 
+**v0.3.17** is released (15 December 2026, [release notes](releases/v0.3.17.md)), Linux only (Android unchanged): responsive stop during speech (dedicated 5 s `ld-preview` worker yielding to final decoding, immediate orange `stopping` state, fast `Gio`-only D-Bus `--toggle` forwarding) and session autostart on systemd desktops (absolute `Exec=` path with automatic migration). Host-tested only. Precise next action: see the Linux section.
+
 Verified on the phone:
 
 - installation (after pausing Play Protect scanning) and in-place updates with the same key;
@@ -38,9 +40,9 @@ Insertion used to fail because of a design error (requiring a "frozen world" dur
 
 ## Linux version
 
-A Linux desktop port of the dictation lives in `linux/` (Python, GTK 4/libadwaita, GStreamer, sherpa-onnx 2.0.1, same pinned models): global shortcut (press to start, press to stop and paste), bottom-center animated dictation bubble with live progressive subtitles above it (non-focusable click-through overlay via `gtk4-layer-shell` or Xwayland/X11 `override_redirect`), « Mes mots » (`entendu => voulu` whole-word replacements applied to dictation, live subtitles, and « Retranscrire »), adjustable microphone (device, gain, automatic gain, speech detection threshold, level test), clipboard + Ctrl+V through the XDG portals, private history keeping each recording. Maintainer decisions, architecture and evidence: [linux.md](linux.md). **Host-tested only** (updated 7 December 2026): 71 unit tests (69 without models + 2 real-engine tests skipped unless `LOCALDICTATE_TEST_MODELS` is set), headless Mutter (Wayland + Xwayland) and Xvfb bubble/subtitle/window checks, the real engine on FR/EN WAVs, the portal clients against a fake portal, the app under GTK Broadway. Maintainer report (8 December 2026): on KDE Plasma (Wayland) dictation, shortcut, bubble with subtitles and paste work; on GNOME Shell 50.5 (Wayland) the bubble and paste work, the global shortcut was refused (« An app id is required »), fixed in v0.3.16 but not yet confirmed.
+A Linux desktop port of the dictation lives in `linux/` (Python, GTK 4/libadwaita, GStreamer, sherpa-onnx 2.0.1, same pinned models): global shortcut (press to start, press to stop and paste), bottom-center animated dictation bubble with live progressive subtitles above it (non-focusable click-through overlay via `gtk4-layer-shell` or Xwayland/X11 `override_redirect`), « Mes mots » (`entendu => voulu` whole-word replacements applied to dictation, live subtitles, and « Retranscrire »), adjustable microphone (device, gain, automatic gain, speech detection threshold, level test), clipboard + Ctrl+V through the XDG portals, private history keeping each recording. Maintainer decisions, architecture and evidence: [linux.md](linux.md). **Host-tested only** (updated 15 December 2026): 79 unit tests (77 without models + 2 real-engine tests skipped unless `LOCALDICTATE_TEST_MODELS` is set), headless Mutter (Wayland + Xwayland) and Xvfb bubble/subtitle/window checks, real `Adw.Application` fast CLI D-Bus forwarding and `systemd-xdg-autostart-generator` checks, the real engine on FR/EN WAVs, the portal clients against a fake portal, the app under GTK Broadway. Maintainer reports: on KDE Plasma (Wayland, 8 & 15 December 2026) dictation, custom KDE shortcut, bubble with subtitles and paste work, while session autostart did not start at login (`systemd-xdg-autostart-generator` skipped relative `Exec=localdictate --background`) and pressing the stop shortcut while speaking continuously waited 2–4 s for live preview + slow CLI startup (fixed by decoupling `ld-preview` with a 5 s window and `engine_lock` preemption, immediate orange `stopping` feedback, fast `Gio`-only D-Bus `--toggle` forwarding, and absolute `Exec=` desktop/autostart entries with automatic migration; host-tested only); on GNOME Shell 50.5 (Wayland, 8 December 2026) the bubble and paste work, the global shortcut was refused (« An app id is required »), fixed in v0.3.16 but not yet confirmed.
 
-**Precise next action (Linux):** on GNOME, after `git pull` and `./install.sh`, restart LocalDictate: the line « Démarrer / arrêter » must read « Raccourci actif » with the key stored by GNOME (`Super+D`), and pressing it must start and stop a dictation. If not, report that line. Then the rest of the [desktop test plan](linux.md#desktop-test-plan-next-action), meeting mode, packaging.
+**Precise next action (Linux):** on KDE, after `git pull` and `./install.sh`, (1) confirm *Lancer à l’ouverture de session* is enabled in Réglages › Démarrage, log out and back in, and verify LocalDictate starts hidden in the tray at login; (2) speak continuously for 8–10 s and press the KDE `--toggle` shortcut while speaking: the bubble and tray icon must turn orange (`…`) immediately and paste promptly without waiting for pending live previews. On GNOME, after `git pull` and `./install.sh`, restart LocalDictate: the line « Démarrer / arrêter » must read « Raccourci actif » with the key stored by GNOME (`Super+D`), and pressing it must start and stop a dictation. If not, report that line. Then the rest of the [desktop test plan](linux.md#desktop-test-plan-next-action), meeting mode, packaging.
 
 ## Next phone session
 
@@ -116,6 +118,7 @@ Procedure: [ci.md](ci.md#releases). Never move a tag whose release exists. Versi
 | 0.3.14 | Dictation: active pill centered at the bottom above the keyboard with live progressive subtitles above it; greedy search restored so long segments keep their final sentence (`entendu => voulu` replacements kept). Host-tested only |
 | 0.3.15 | Dictation: short live subtitles no longer clip the pill or hide ✓; active pill stays at its resting screen edge and vertical anchor on Android (bottom-center stays Linux-only). Host-tested only |
 | 0.3.16 | Linux only: GNOME global shortcut registration fixed (own portal connection), « Mes mots » on Linux. Android unchanged. Host-tested only |
+| 0.3.17 | Linux only: responsive stop while speaking (`ld-preview` decoupled, fast D-Bus `--toggle`, immediate orange state) and session autostart fixed (absolute `Exec=` path). Android unchanged. Host-tested only |
 
 ## Agreed scope
 
