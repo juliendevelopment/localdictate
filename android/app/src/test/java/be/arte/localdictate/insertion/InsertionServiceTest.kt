@@ -236,11 +236,21 @@ class InsertionServiceTest {
         assertTrue(service.insert("Bonjour").contains("autre champ ou autre application"))
         assertEquals(0, editor.commits)
     }
-    @Test fun editorOnlyPasswordUnfocusedOrForeignEditorIsNotTargeted() {
-        for (setup in listOf<() -> Unit>({ node.isPassword = true }, { node.isFocused = false },
-            { editor.identity = EditorIdentity("other.app", 1, "input", 1) })) {
+    @Test fun nonEditableInputFocusViewWithFocusFalseReceivesTextThroughKeyboardEditor() = runTest(dispatcher) {
+        // Custom/Compose/Web views (e.g. Hermes) may hold FOCUS_INPUT while reporting isFocused=false.
+        editorOnlyField(fieldText = "", cursor = 0)
+        node.text = ""; node.className = "android.view.View"; node.isFocused = false
+        assertTrue(service.snapshot())
+        assertTrue(service.insert("Bonjour").contains("Insertion observée"))
+        assertEquals(listOf("Bonjour"), editor.sent)
+        assertEquals("Bonjour", editor.context!!.text)
+        noClipboardOrNodeAction()
+    }
+    @Test fun editorOnlyPasswordHiddenDisabledOrForeignEditorIsNotTargeted() {
+        for (setup in listOf<() -> Unit>({ node.isPassword = true }, { node.isVisibleToUser = false },
+            { node.isEnabled = false }, { editor.identity = EditorIdentity("other.app", 1, "input", 1) })) {
             editorOnlyField(); editor.identity = EditorIdentity("fixture.notes", 123, "input", 1)
-            node.isPassword = false; node.isFocused = true
+            node.isPassword = false; node.isVisibleToUser = true; node.isEnabled = true; node.isFocused = true
             setup()
             assertFalse(service.snapshot())
         }

@@ -22,6 +22,14 @@ class TargetPolicyTest {
             assertFalse(TargetPolicy.eligible(it, own))
         }
     }
+    @Test fun editorOnlyAllowsUnfocusedInputFocusNodeAndRejectsHiddenDisabledPasswordOwnApp() {
+        val view = target.copy(editable = false, focused = false, start = 0, end = 0, length = 0, className = "android.view.View")
+        assertTrue(TargetPolicy.editorOnlyEligible(view, own))
+        listOf(view.copy(password = true), view.copy(packageName = own), view.copy(packageName = ""),
+            view.copy(visible = false), view.copy(enabled = false)).forEach {
+            assertFalse(TargetPolicy.editorOnlyEligible(it, own))
+        }
+    }
     @Test fun changedAppWindowFieldContentOrCursorNeverPassesRevalidation() {
         listOf(target.copy(packageName = "browser"), target.copy(windowId = 8), target.copy(viewId = "other"),
             target.copy(className = "OtherEdit"), target.copy(contentHash = TargetPolicy.hash("modified")),
