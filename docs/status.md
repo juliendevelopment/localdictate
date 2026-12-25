@@ -1,6 +1,6 @@
 # LocalDictate status
 
-## Situation on 15 December 2026
+## Situation on 25 December 2026
 
 **Dictation** ships as signed APKs on GitHub releases. Versions 0.1.0 to 0.2.0 were published while the repository was private (kept in a private archive with the original history); the public repository starts with **v0.2.1**, same app as 0.2.0 plus the Apache 2.0 license and English documentation. The app is installed and tested by the maintainer on a Pixel with Google Keep, a messaging app and Gboard.
 
@@ -26,6 +26,8 @@ The **meeting** mode (sequential 2-hour recording, then local transcript to copy
 
 **v0.3.17** is released (15 December 2026, [release notes](releases/v0.3.17.md)), Linux only (Android unchanged): responsive stop during speech (dedicated 5 s `ld-preview` worker yielding to final decoding, immediate orange `stopping` state, fast `Gio`-only D-Bus `--toggle` forwarding) and session autostart on systemd desktops (absolute `Exec=` path with automatic migration). Host-tested only. Precise next action: see the Linux section.
 
+**v0.3.18** is released (25 December 2026, [release notes](releases/v0.3.18.md)): drops `target.focused` from `TargetPolicy.editorOnlyEligible` for non-editable `FOCUS_INPUT` nodes (keeping it for standard editable fields), fixing the refusal observed in Hermes Android (`modifiable=false ... focus=false sélection=0-0/0 classe=View`); active same-app `InputConnection` and start/stop read-back checks remain enforced. Host-tested only. Precise next action: step 2 of the phone session (Hermes Android).
+
 Verified on the phone:
 
 - installation (after pausing Play Protect scanning) and in-place updates with the same key;
@@ -46,11 +48,11 @@ A Linux desktop port of the dictation lives in `linux/` (Python, GTK 4/libadwait
 
 ## Next phone session
 
-**Precise next action.** One sitting of about 30 minutes on the Pixel, with the v0.3.15 APK from the GitHub release. Steps and boxes: [acceptation-pixel.md](acceptation-pixel.md). For each step, if something fails, report the « Diagnostic : … » line and the message under « Durée capturée » (dictation), or the state and message in the « Réunion » tab (meeting).
+**Precise next action.** One sitting of about 30 minutes on the Pixel, with the v0.3.18 APK from the GitHub release. Steps and boxes: [acceptation-pixel.md](acceptation-pixel.md). For each step, if something fails, report the « Diagnostic : … » line and the message under « Durée capturée » (dictation), or the state and message in the « Réunion » tab (meeting).
 
 0. **Model preparation** (v0.3.9): on the updated Pixel, « Modèles prêts » with no download. If a phone or work profile without the model is available, « Préparer » downloads about 670 MB and ends « Modèles prêts ».
 1. **Start of speech and soft speech** (v0.3.7, v0.3.8; items 1 and 2): a short phrase spoken right after the tap, three times; then soft, normal and loud voice in one dictation. Note the diagnostic line each time.
-2. **Empty chat fields** (v0.2.5, v0.3.5; item 3): Discord and Paseo with an empty field, then with text already in it, then Keep (no regression).
+2. **Empty chat fields and custom views** (v0.2.5, v0.3.5, v0.3.18; item 3): Discord, Paseo and Hermes Android with an empty field, then with text already in it, then Keep (no regression).
 3. **Media pause** (v0.3.6; item 6): music or a podcast playing pauses on the tap and resumes after ✓ and after ✕; nothing starts when nothing was playing; note any player that ignores it.
 4. **Weekly statistics** (v0.2.3; item 7): one dictation increments the current week; the duration matches « Durée capturée ».
 5. **Meeting** (v0.3.3, v0.3.4, v0.3.8; item 5): « Retranscrire » on the 3784 s recording and read the final state and cause; then one recording of 1 h 30 to 2 h with the screen off, then « Retranscrire » on it; it must end « terminé ».
@@ -66,7 +68,7 @@ A Linux desktop port of the dictation lives in `linux/` (Python, GTK 4/libadwait
 
 1. **Start of speech**: one still had to wait 1–2 s after tapping the bubble before speaking, otherwise the beginning was sometimes missing (about one short phrase in two). v0.1.9 opened the microphone before loading Silero; v0.3.8 also moves the target lookup, media pause, wake lock and journal write after the microphone start, and shows the measured delay from the tap to the first audio. Next: step 1 of the phone session. A delay under about 300 ms with the beginning still missing points at Silero or at the segment margins; a longer delay points at `AudioRecord` start-up, and a short audio buffer kept from the tap is the next design to consider.
 2. **Soft speech**: the maintainer reported (10 November) that soft speech close to the microphone is often not picked up while a loud voice works. The VOICE_RECOGNITION source has no gain, so v0.3.7 adds an automatic software gain to dictation only (`VoiceGain`: up to +18 dB, peaks towards −6 dBFS, never below 1×, no clipping, 1 s release), host-tested. Next: step 1 of the phone session. Reading the diagnostic: a peak below about −40 dBFS even with gain ×8 → capture (source or microphone routing); a reasonable peak but few or no segments → Silero (threshold 0.5 to lower, measured on real sentences); segments but wrong text → Parakeet.
-3. **Insertion in chat apps** (Discord, messaging apps): refused in 0.2.3 while Keep works. 0.2.4 (hint read as empty) did not fix the reported app: its focused field is not exposed as editable (`modifiable=false`, no selection). 0.2.5 adds an editor-only target (see `insertion.md`). Phone test on v0.3.4 (4 November): Discord and an empty Paseo field refused with `modifiable=true … sélection=-1--1/0` (an empty `TextView` reports no cursor to accessibility); Paseo inserts when the field already holds text. v0.3.5 treats an empty field without a reported cursor as cursor 0, host-tested. Next: step 2 of the phone session.
+3. **Insertion in chat apps** (Discord, messaging apps, Hermes): refused in 0.2.3 while Keep works. 0.2.4 (hint read as empty) did not fix the reported app: its focused field is not exposed as editable (`modifiable=false`, no selection). 0.2.5 adds an editor-only target (see `insertion.md`). Phone test on v0.3.4 (4 November): Discord and an empty Paseo field refused with `modifiable=true … sélection=-1--1/0` (an empty `TextView` reports no cursor to accessibility); Paseo inserts when the field already holds text. v0.3.5 treats an empty field without a reported cursor as cursor 0, host-tested. Phone test on v0.3.15 (24 December 2026): Hermes Android refused with `modifiable=false visible=true actif=true mot de passe=false focus=false sélection=0-0/0 classe=View` because `editorOnlyEligible` required `isFocused=true` on a `FOCUS_INPUT` non-editable `View`; v0.3.18 drops `target.focused` from `editorOnlyEligible` (kept for standard editable fields), host-tested only. Next: step 2 of the phone session.
 4. If an insertion refusal comes back, read the reason shown (table in `insertion.md`) and fix **that rule**; do not reintroduce event-based invalidation or frozen editor sessions.
 5. **Meeting mode / long spoken notes**. History:
    - v0.3.0, 3 min 40 of French notes: every voiced region produced text, the gaps were real silences, but the transcript was fragmented with English filler words and the export was not practical to give to an LLM. v0.3.1 merges segments separated by ≤ 3 s before decoding, adds « Copier la transcription (texte brut) » and « Retranscrire »; v0.3.2 removes the in-app summary (maintainer decision) and adds « Supprimer ».
@@ -119,6 +121,7 @@ Procedure: [ci.md](ci.md#releases). Never move a tag whose release exists. Versi
 | 0.3.15 | Dictation: short live subtitles no longer clip the pill or hide ✓; active pill stays at its resting screen edge and vertical anchor on Android (bottom-center stays Linux-only). Host-tested only |
 | 0.3.16 | Linux only: GNOME global shortcut registration fixed (own portal connection), « Mes mots » on Linux. Android unchanged. Host-tested only |
 | 0.3.17 | Linux only: responsive stop while speaking (`ld-preview` decoupled, fast D-Bus `--toggle`, immediate orange state) and session autostart fixed (absolute `Exec=` path). Android unchanged. Host-tested only |
+| 0.3.18 | Insertion into `FOCUS_INPUT` non-editable views reporting `isFocused=false` (Hermes Android). Host-tested only |
 
 ## Agreed scope
 
