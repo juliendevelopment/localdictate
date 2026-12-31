@@ -164,7 +164,7 @@ open class InsertionService : AccessibilityService() {
             if (!editor.canCommit(surrounding))
                 return@withContext "$FALLBACK (le clavier vient de changer le champ : ${editor.describe()})"
             val plan = DirectContextPolicy.plan(surrounding, text)
-                ?: return@withContext "$FALLBACK (composition du clavier hors du curseur)"
+                ?: return@withContext planRefusal(surrounding)
             if (plan.expected.length > DirectContextPolicy.MAX_FIELD_LENGTH)
                 return@withContext "Texte trop long pour une insertion vérifiable : utilisez Copier."
             requested = true // commitText is void; an exception is also uncertain, never retried.
@@ -207,7 +207,7 @@ open class InsertionService : AccessibilityService() {
         val surrounding = checkNotNull(context)
         currentField(captured) ?: return "$FALLBACK (champ modifié pendant la lecture : $refusal)"
         if (!editor.canCommit(surrounding)) return "$FALLBACK (le clavier vient de changer le champ : ${editor.describe()})"
-        val plan = DirectContextPolicy.plan(surrounding, text) ?: return "$FALLBACK (composition du clavier hors du curseur)"
+        val plan = DirectContextPolicy.plan(surrounding, text) ?: return planRefusal(surrounding)
         if (plan.expected.length > DirectContextPolicy.MAX_FIELD_LENGTH)
             return "Texte trop long pour une insertion vérifiable : utilisez Copier."
         onRequested()
@@ -219,7 +219,7 @@ open class InsertionService : AccessibilityService() {
             val now = directEditor.acquire()
             if (now != null && DirectContextPolicy.sameField(captured.editor, now.identity)) {
                 val observed = withContext(Dispatchers.IO) { runCatching { now.surrounding() }.getOrNull() }
-                if (observed != null && observed.offset == 0) {
+                if (observed != null && DirectContextPolicy.fullOrUnknownOffset(observed.offset)) {
                     if (observed.text == plan.expected && observed.start == plan.cursor && observed.end == plan.cursor)
                         return OBSERVED
                     seen = "texte ${observed.text.length}/${plan.expected.length} car., curseur ${observed.start}-" +
@@ -229,6 +229,10 @@ open class InsertionService : AccessibilityService() {
         }
         return "$UNCERTAIN ($seen)"
     }
+    private fun planRefusal(surrounding: EditorSurrounding): String =
+        if (surrounding.start !in 0..surrounding.text.length || surrounding.end !in surrounding.start..surrounding.text.length)
+            "$FALLBACK (curseur inconnu dans l’éditeur : ${surrounding.start}-${surrounding.end})"
+        else "$FALLBACK (composition du clavier hors du curseur)"
     companion object {
         const val OBSERVED = "Insertion observée dans le champ."
         private const val FALLBACK = "Insertion refusée sans rien modifier dans le champ."

@@ -246,6 +246,35 @@ class InsertionServiceTest {
         assertEquals("Bonjour", editor.context!!.text)
         noClipboardOrNodeAction()
     }
+    @Test fun editorOnlyUnknownOffsetMinusOneIsAcceptedWhenPositivelyUntruncatedAndConfirmed() = runTest(dispatcher) {
+        // Default InputConnection.getSurroundingText fallback reports offset=-1 when absolute offset is unknown.
+        node.isEditable = false; node.text = ""; node.setTextSelection(-1, -1)
+        node.className = "android.view.View"; node.isFocused = false
+        editor.context = EditorSurrounding("", 0, 0, -1, false)
+        editor.commitEffect = { sent ->
+            val now = checkNotNull(editor.context)
+            val text = TargetPolicy.insertedText(now.text, now.start, now.end, sent)
+            editor.context = EditorSurrounding(text, now.start + sent.length, now.start + sent.length, -1, false)
+        }
+        assertTrue(service.snapshot())
+        assertTrue(service.insert("Bonjour").contains("Insertion observée"))
+        assertEquals(listOf("Bonjour"), editor.sent)
+        assertEquals("Bonjour", editor.context!!.text)
+        noClipboardOrNodeAction()
+    }
+    @Test fun editorOnlyPositiveOffsetOrUnknownCursorIsRefused() = runTest(dispatcher) {
+        editorOnlyField(fieldText = "Salut", cursor = 5)
+        editor.context = EditorSurrounding("Salut", 5, 5, 1, false)
+        assertTrue(service.snapshot()); advanceUntilIdle()
+        assertTrue(service.insert("Bonjour").contains("contexte tronqué"))
+        assertEquals(0, editor.commits)
+
+        editorOnlyField(fieldText = "", cursor = 0)
+        editor.context = EditorSurrounding("", -1, -1, -1, false)
+        assertTrue(service.snapshot()); advanceUntilIdle()
+        assertTrue(service.insert("Bonjour").contains("curseur inconnu"))
+        assertEquals(0, editor.commits)
+    }
     @Test fun editorOnlyPasswordHiddenDisabledOrForeignEditorIsNotTargeted() {
         for (setup in listOf<() -> Unit>({ node.isPassword = true }, { node.isVisibleToUser = false },
             { node.isEnabled = false }, { editor.identity = EditorIdentity("other.app", 1, "input", 1) })) {

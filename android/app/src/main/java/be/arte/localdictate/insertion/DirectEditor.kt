@@ -56,11 +56,16 @@ internal object DirectContextPolicy {
         identity.packageName == target.packageName && !TargetPolicy.password(identity.inputType) &&
             (target.inputType == 0 || sameInputKind(target.inputType, identity.inputType)) &&
             (identity.viewId == null || target.viewId == null || identity.viewId == target.viewId)
+    /**
+     * Android's default InputConnection.getSurroundingText fallback sets offset = -1 when the editor
+     * does not track an absolute document offset; > 0 means known start truncation.
+     */
+    fun fullOrUnknownOffset(offset: Int): Boolean = offset == 0 || offset == -1
     /** Non-content reason why the editor context cannot be trusted, or null when it matches the target. */
     fun mismatch(target: TargetState, identity: EditorIdentity, context: EditorSurrounding?): String? = when {
         context == null -> "contexte de l’éditeur illisible"
         context.composing -> "composition du clavier à une position inconnue"
-        context.offset != 0 -> "contexte tronqué (décalage ${context.offset})"
+        !fullOrUnknownOffset(context.offset) -> "contexte tronqué (décalage ${context.offset})"
         !sameEditor(target, identity) -> "éditeur différent du champ"
         target.length > MAX_FIELD_LENGTH -> "champ trop long"
         context.text.length != target.length -> "longueur différente (champ ${target.length}, éditeur ${context.text.length})"
@@ -77,8 +82,11 @@ internal object DirectContextPolicy {
     fun changedSince(before: EditorStart, now: EditorSurrounding?): String? = when {
         now == null -> "contexte de l’éditeur illisible"
         now.composing -> "composition du clavier à une position inconnue"
-        before.offset != 0 || now.offset != 0 -> "contexte tronqué (décalage ${before.offset}/${now.offset})"
-        now.text.length > MAX_FIELD_LENGTH -> "champ trop long"
+        !fullOrUnknownOffset(before.offset) || !fullOrUnknownOffset(now.offset) ->
+            "contexte tronqué (décalage ${before.offset}/${now.offset})"
+        now.text.length > MAX_FIELD_LENGTH ||
+            (now.offset == -1 && (now.start >= MAX_FIELD_LENGTH || now.text.length - now.end >= MAX_FIELD_LENGTH)) ->
+            "champ trop long"
         now.text.length != before.length || TargetPolicy.hash(now.text) != before.contentHash ->
             "texte du champ modifié pendant la dictée (${before.length} → ${now.text.length} car.)"
         now.start != before.start || now.end != before.end ->

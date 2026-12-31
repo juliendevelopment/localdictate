@@ -41,10 +41,17 @@ class TargetPolicyTest {
         val context = EditorSurrounding("abc def", 3, 3, 0, false)
         val identity = EditorIdentity("notes", 7, "field", 1, "field")
         assertTrue(DirectContextPolicy.matches(target.copy(inputType = 1), identity, context))
+        assertTrue(DirectContextPolicy.matches(target.copy(inputType = 1), identity, context.copy(offset = -1)))
         for (changed in listOf(identity.copy(packageName = "other"), identity.copy(inputType = 2),
             identity.copy(viewId = "other"), identity.copy(inputType = 129))) {
             assertFalse(DirectContextPolicy.matches(target.copy(inputType = 1), changed, context))
         }
+        assertNull(DirectContextPolicy.changedSince(EditorStart.of(context.copy(offset = -1)), context.copy(offset = -1)))
+        assertNotNull(DirectContextPolicy.changedSince(EditorStart.of(context.copy(offset = 1)), context.copy(offset = 1)))
+        assertNotNull(DirectContextPolicy.changedSince(
+            EditorStart.of(context.copy(offset = -1)),
+            EditorSurrounding("a".repeat(DirectContextPolicy.MAX_FIELD_LENGTH), DirectContextPolicy.MAX_FIELD_LENGTH,
+                DirectContextPolicy.MAX_FIELD_LENGTH, -1, false)))
     }
     @Test fun editorMayAddFlagBitsButNotChangeClassOrVariation() {
         // Values observed for Google Keep's note field: same class/variation, one extra editor flag.
